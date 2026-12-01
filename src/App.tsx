@@ -266,7 +266,7 @@ export default function App() {
 
   const lowStockCount = products.filter((p) => p.stock <= p.min_stock).length;
   const isMoreTabActive = activeTab === 'catalog' || activeTab === 'menu' || activeTab === 'reports' || activeTab === 'settings' || activeTab === 'pending' || activeTab === 'customers' || activeTab === 'quick-report' || activeTab === 'reservations' || activeTab === 'profit';
-  const visibleNav = storeType === 'lite' ? [{ id: 'pos' as const, label: 'PDV', icon: ShoppingCart }, { id: 'customers' as const, label: 'Clientes', icon: Users }, { id: 'inventory' as const, label: 'Estoque', icon: Boxes }, { id: 'pending' as const, label: 'Pendências', icon: Users }, { id: 'quick-report' as const, label: 'Relatório', icon: BarChart3 }] : ADMIN_NAV;
+  const visibleNav = storeType === 'lite' ? [{ id: 'pos' as const, label: 'PDV', icon: ShoppingCart }, { id: 'customers' as const, label: 'Clientes', icon: Users }, { id: 'inventory' as const, label: 'Produtos', icon: Boxes }, { id: 'pending' as const, label: 'Devendo', icon: Users }, { id: 'quick-report' as const, label: 'Vendas', icon: BarChart3 }] : ADMIN_NAV;
   const brandName = storeSettings.store_name || 'Tem o quê?';
   const brandStyle = createBrandStyle(storeSettings.brand_primary_color, storeSettings.brand_secondary_color);
 
@@ -422,7 +422,7 @@ export default function App() {
               {storeType === 'lite' && activeTab === 'pending' && <PendingSalesView onDataChanged={refreshAll} />}
               {activeTab === 'quick-report' && (
                 <div className="space-y-8">
-                  <QuickMonthlySalesView storeType={storeType} />
+                  <QuickMonthlySalesView storeType={storeType} products={products} employees={employees} onDataChanged={refreshAll} />
                   {storeType === 'lite' && <div className="space-y-3"><h2 className="text-lg font-semibold text-slate-900">Lucro</h2><ProfitReportView /></div>}
                 </div>
               )}
@@ -477,7 +477,7 @@ export default function App() {
         aria-label="Navegação rápida"
         className={`lg:hidden fixed bottom-0 left-0 right-0 z-40 h-16 bg-white/95 backdrop-blur-md border-t border-slate-200 grid ${storeType === 'lite' ? 'grid-cols-5' : 'grid-cols-5'} no-print`}
       >
-        {(storeType === 'lite' ? [{ id: 'pos' as const, label: 'Vender', icon: ShoppingCart }, { id: 'customers' as const, label: 'Clientes', icon: Users }, { id: 'inventory' as const, label: 'Estoque', icon: Boxes, badge: lowStockCount }, { id: 'pending' as const, label: 'Devendo', icon: Users }, { id: 'quick-report' as const, label: 'Relatório', icon: BarChart3 }] : [
+        {(storeType === 'lite' ? [{ id: 'pos' as const, label: 'Vender', icon: ShoppingCart }, { id: 'customers' as const, label: 'Clientes', icon: Users }, { id: 'inventory' as const, label: 'Produtos', icon: Boxes, badge: lowStockCount }, { id: 'pending' as const, label: 'Devendo', icon: Users }, { id: 'quick-report' as const, label: 'Vendas', icon: BarChart3 }] : [
           { id: 'dashboard' as const, label: 'Início', icon: LayoutDashboard },
           { id: 'pos' as const, label: 'Vender', icon: ShoppingCart },
           { id: 'accounts' as const, label: 'Clientes', icon: Users },

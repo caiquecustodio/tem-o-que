@@ -143,6 +143,14 @@ export const api = {
   }) => request<Sale>('/api/sales', { method: 'POST', body: JSON.stringify(payload) }),
   cancelSale: (id: number, reason: string) =>
     request<Sale>(`/api/sales/${id}/cancel`, { method: 'POST', body: JSON.stringify({ reason }) }),
+  editSale: (
+    id: number,
+    payload: {
+      employee_id: number;
+      items: Array<{ product_id: number; quantity: number; unit_price_cents: number }>;
+      payment_status: 'paid' | 'pending';
+    }
+  ) => request<Sale>(`/api/sales/${id}/edit`, { method: 'POST', body: JSON.stringify(payload) }),
   correctSale: (
     id: number,
     payload: {

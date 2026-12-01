@@ -316,6 +316,64 @@ async function createSale(db: D1Database, input: { employee_id: number; items: A
   return (await saleRows(db, row ? [row] : []))[0];
 }
 
+/**
+ * Edição de uma venda no próprio lançamento (loja Lite): troca itens, quantidades, preços, cliente e situação do pagamento.
+ * Mantém número e data da venda; o estoque recebe só a diferença e cada ajuste fica registrado em `stock_movements`.
+ */
+async function editSale(db: D1Database, saleId: number, input: { items?: unknown; employee_id?: unknown; payment_status?: unknown; actor?: string }) {
+  const sale = await first<Row>(db, 'SELECT * FROM sales WHERE id=?', saleId);
+  if (!sale) throw new Error('Venda não encontrada.');
+  if (sale.status !== 'active') throw new Error('Esta venda foi cancelada e não pode mais ser alterada.');
+  if (!Array.isArray(input.items) || !input.items.length) throw new Error('A venda precisa ter pelo menos um produto. Para apagar tudo, cancele a venda.');
+  const employeeId = Number(input.employee_id ?? sale.employee_id);
+  const employee = await first<{ id: number; name: string; active: number }>(db, 'SELECT id,name,active FROM employees WHERE id=?', employeeId);
+  if (!employee) throw new Error('Cliente não encontrado.');
+  if (employeeId !== Number(sale.employee_id) && !employee.active) throw new Error('Cliente está inativo.');
+  const paymentStatus = input.payment_status === 'pending' ? 'pending' : input.payment_status === 'paid' ? 'paid' : String(sale.payment_status);
+
+  const oldItems = await all<Row>(db, 'SELECT * FROM sale_items WHERE sale_id=?', saleId);
+  const oldByProduct = new Map(oldItems.map((item) => [Number(item.product_id), item]));
+  const wanted = new Map<number, { qty: number; price: number | null }>();
+  for (const raw of input.items as Array<Record<string, unknown>>) {
+    const productId = Number(raw.product_id), qty = Math.round(Number(raw.quantity));
+    if (!Number.isInteger(productId) || !Number.isFinite(qty) || qty <= 0) throw new Error('Quantidade de produto inválida.');
+    const price = raw.unit_price_cents === undefined || raw.unit_price_cents === null ? null : Math.round(Number(raw.unit_price_cents));
+    if (price !== null && (!Number.isFinite(price) || price < 0 || price > 100_000_000)) throw new Error('Preço inválido.');
+    const current = wanted.get(productId);
+    wanted.set(productId, { qty: (current?.qty ?? 0) + qty, price: current?.price ?? price });
+  }
+
+  const stamp = now(), actor = input.actor || 'Administrador', statements: D1PreparedStatement[] = [];
+  statements.push(db.prepare('DELETE FROM sale_items WHERE sale_id=?').bind(saleId));
+  let total = 0;
+  for (const productId of new Set([...oldByProduct.keys(), ...wanted.keys()])) {
+    const old = oldByProduct.get(productId), want = wanted.get(productId);
+    const product = await first<Row>(db, 'SELECT id,name,price_cents,cost_cents,stock,available FROM products WHERE id=?', productId);
+    const delta = (want?.qty ?? 0) - Number(old?.quantity ?? 0);
+    if (want) {
+      if (!product) throw new Error(`Produto #${productId} não encontrado.`);
+      if (!old && !product.available) throw new Error(`O produto "${product.name}" está indisponível para venda.`);
+      const price = want.price ?? Number(old?.unit_price_cents ?? product.price_cents);
+      const subtotal = price * want.qty;
+      total += subtotal;
+      statements.push(db.prepare('INSERT INTO sale_items(sale_id,product_id,product_name,quantity,unit_price_cents,subtotal_cents,unit_cost_cents) VALUES(?,?,?,?,?,?,?)')
+        .bind(saleId, productId, old?.product_name ?? product.name, want.qty, price, subtotal, old ? old.unit_cost_cents ?? null : product.cost_cents ?? null));
+    }
+    if (delta !== 0 && product) {
+      const before = Number(product.stock), after = before - delta;
+      if (after < 0) throw new Error(`Estoque insuficiente para "${product.name}" (disponível: ${before}).`);
+      statements.push(db.prepare('UPDATE products SET stock=?,updated_at=? WHERE id=?').bind(after, stamp, productId),
+        db.prepare(`INSERT INTO stock_movements(product_id,type,quantity_delta,stock_before,stock_after,reason,reference_id,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?)`)
+          .bind(productId, delta > 0 ? 'sale' : 'sale_reversal', -delta, before, after, `Edição da Venda #${saleId} (${employee.name})`, saleId, actor, stamp));
+    }
+  }
+  const paidAt = paymentStatus === 'paid' ? (sale.payment_status === 'paid' && sale.paid_at ? sale.paid_at : stamp) : null;
+  statements.push(db.prepare('UPDATE sales SET employee_id=?,total_cents=?,payment_status=?,paid_at=? WHERE id=?').bind(employeeId, total, paymentStatus, paidAt, saleId));
+  await batch(db, statements);
+  const row = await first<Row>(db, `${saleSelect} WHERE s.id=?`, saleId);
+  return (await saleRows(db, row ? [row] : []))[0];
+}
+
 type ManagedStore = { id: number; slug: string; store_name: string; username: string; store_type: 'complete' | 'lite'; created_at: string };
 
 async function createManagedStore(db: D1Database, env: Env, data: Record<string, any>) {
@@ -423,7 +481,7 @@ async function routeApi(req: Request, env: Env, store: ManagedStore, rootDb: D1D
   await ensureStoreSchema(rootDb, store);
   const storeEnv = { ...env, DB: scopedDatabase(rootDb,store.id) } as Env;
   const db = storeEnv.DB, url = new URL(req.url), path = url.pathname, method = req.method;
-  const match = path.match(/^\/api\/(products|employees|sales)\/(\d+)(?:\/(stock|statement|cancel|correct|settle))?$/);
+  const match = path.match(/^\/api\/(products|employees|sales)\/(\d+)(?:\/(stock|statement|cancel|correct|settle|edit))?$/);
   try {
     if (path === '/api/store-info' && method === 'GET') return json(store);
     if (path === '/api/auth/status' && method === 'GET') return json({ authenticated: await isAuthenticated(req, storeEnv, store.slug) });
@@ -565,6 +623,11 @@ async function routeApi(req: Request, env: Env, store: ManagedStore, rootDb: D1D
       const items=await all<Row>(db,'SELECT * FROM sale_items WHERE sale_id=?',id), stamp=now(), actor=d.actor??'Administrador', reason=String(d.reason??'Cancelado pelo administrador').trim()||'Cancelamento administrativo'; const stmts:D1PreparedStatement[]=[];
       for(const it of items){const p=await first<{stock:number}>(db,'SELECT stock FROM products WHERE id=?',it.product_id);if(p){const before=Number(p.stock),after=before+Number(it.quantity);stmts.push(db.prepare('UPDATE products SET stock=?,updated_at=? WHERE id=?').bind(after,stamp,it.product_id),db.prepare(`INSERT INTO stock_movements(product_id,type,quantity_delta,stock_before,stock_after,reason,reference_id,created_by,created_at) VALUES(?,'sale_reversal',?,?,?,?,?,?,?)`).bind(it.product_id,it.quantity,before,after,`Estorno por cancelamento da Venda #${id}: ${reason}`,id,actor,stamp));}}
       stmts.push(db.prepare('UPDATE sales SET status=?,cancelled_at=?,cancel_reason=? WHERE id=?').bind('cancelled',stamp,reason,id));await batch(db,stmts);return json((await saleRows(db,[await first(db,`${saleSelect} WHERE s.id=?`,id) as Row]))[0]);
+    }
+    if (match && match[1] === 'sales' && match[3] === 'edit' && method === 'POST') {
+      if (store.store_type !== 'lite') return err('Edição direta disponível apenas para lojas Lite.', 404);
+      const d = await body(req);
+      return json(await editSale(db, Number(match[2]), { items: d.items, employee_id: d.employee_id, payment_status: d.payment_status, actor: String(d.actor ?? 'Administrador') }));
     }
     if (match && match[1] === 'sales' && match[3] === 'correct' && method === 'POST') {
       const id=Number(match[2]),d=await body(req),old=await first<Row>(db,'SELECT * FROM sales WHERE id=?',id);if(!old)return err('Venda original não encontrada.');if(old.status!=='active')return err('Esta venda já foi cancelada ou corrigida anteriormente.');

@@ -15,6 +15,8 @@ Testar local, commit, push direto na `main`. Deploy: `npm run cf:deploy` (aplica
 - `src/api/optimistic.ts`: aplica operações da fila sobre os dados do servidor (venda, pagamento).
 - `worker/reservations.ts`: reservas e pedidos. Rotas da dona (`/api/offers`, `/api/orders`, `/api/production-sheet`) e rotas públicas (`/api/public/*`, cliente identificado por nome + 4 últimos dígitos do WhatsApp, cookie próprio `cust_<slug>`).
 - `src/components/ReservationsView.tsx`: aba Reservas (pedidos, reservas abertas, ficha de produção). `PublicOrderView.tsx`: página pública `/s/<slug>/pedido` (catálogo, carrinho, Pix com QR/copiar, comprovante no WhatsApp); `src/api/publicApi.ts` é o cliente dela.
+- `src/components/InventoryView.tsx`: aba Produtos (Estoque), para todas as lojas. Lista simples + folha única (celular) para cadastrar/editar: nome, preço, quantidade com +/−, custo opcional, apagar com confirmação.
+- `src/components/LiteSalesHistory.tsx`: na loja Lite, a aba Vendas (`QuickMonthlySalesView`) lista as vendas por dia (Pago/Devendo) e abre a edição item por item (quantidade, preço, produto, cliente, pagamento) ou o cancelamento. Usa `POST /api/sales/:id/edit` (`editSale` no Worker): edita no próprio lançamento, mantém número e data, ajusta só a diferença de estoque (`stock_movements`) e preserva preço e custo congelados dos itens que já existiam. Só lojas Lite.
 - `src/components/`: telas. `SyncStatusBar` mostra sincronização e recusas do servidor.
 - `public/sw.js`: service worker (shell em cache, nunca toca em `/api`).
 - `data/`: segredos e banco locais, **não versionar** (ignorados no `.gitignore`).
