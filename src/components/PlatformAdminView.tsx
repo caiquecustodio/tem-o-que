@@ -39,6 +39,29 @@ export function PlatformAdminView() {
   const [accessText, setAccessText] = useState('');
   const [copied, setCopied] = useState(false);
 
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editUsername, setEditUsername] = useState('');
+  const [editPassword, setEditPassword] = useState('');
+  const [editSaving, setEditSaving] = useState(false);
+
+  const startEdit = (store: ManagedStore) => {
+    setEditingId(store.id); setEditName(store.store_name); setEditUsername(store.username); setEditPassword(''); setError(''); setNotice('');
+  };
+
+  const saveEdit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (editingId === null) return;
+    setEditSaving(true); setError(''); setNotice('');
+    try {
+      const updated = await call<ManagedStore>(`/api/admin/stores/${editingId}`, { method: 'PATCH', body: JSON.stringify({ store_name: editName, username: editUsername, new_password: editPassword }) });
+      setStores((current) => current.map((store) => store.id === updated.id ? updated : store));
+      setNotice(editPassword ? `Loja ${updated.store_name} atualizada e senha alterada. Quem estava logado precisará entrar de novo.` : `Loja ${updated.store_name} atualizada.`);
+      setEditingId(null); setEditPassword('');
+    } catch (err) { setError((err as Error).message); }
+    finally { setEditSaving(false); }
+  };
+
   const loadStores = async () => setStores(await call<ManagedStore[]>('/api/admin/stores'));
   useEffect(() => {
     call<{ authenticated: boolean }>('/api/admin/auth/status').then(async (result) => {
@@ -134,8 +157,16 @@ export function PlatformAdminView() {
               <div><p className="font-semibold">{store.store_name} <span className="ml-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold uppercase text-slate-600">{store.store_type === 'lite' ? 'Lite' : 'Completa'}</span></p><p className="mt-0.5 text-xs text-slate-500">Login: {store.username} · Caminho: /s/{store.slug}</p></div>
               <div className="flex items-center gap-2">
                 <button type="button" onClick={() => { setAccessText(makeAccessText(store)); setCopied(false); window.scrollTo({ top: 0, behavior: 'smooth' }); }} className="rounded-lg bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-200">Gerar texto de acesso</button>
+                <button type="button" onClick={() => editingId === store.id ? setEditingId(null) : startEdit(store)} className="rounded-lg bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-200">{editingId === store.id ? 'Cancelar' : 'Editar'}</button>
                 <a href={`/s/${store.slug}`} className="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-100">Abrir loja</a>
               </div>
+              {editingId === store.id && <form onSubmit={saveEdit} className="grid w-full grid-cols-1 gap-3 rounded-xl bg-slate-50 p-4 sm:grid-cols-2">
+                <label className="space-y-1 text-xs font-semibold text-slate-700">Nome da loja<input required value={editName} onChange={(e) => setEditName(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-normal" /></label>
+                <label className="space-y-1 text-xs font-semibold text-slate-700">Login do responsável<input required autoComplete="off" value={editUsername} onChange={(e) => setEditUsername(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-normal" /></label>
+                <label className="space-y-1 text-xs font-semibold text-slate-700 sm:col-span-2">Nova senha (deixe em branco para manter; mínimo 12 caracteres)<input type="password" minLength={12} autoComplete="new-password" value={editPassword} onChange={(e) => setEditPassword(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-normal" /></label>
+                <p className="text-xs text-slate-500 sm:col-span-2">O caminho /s/{store.slug} não muda, para os links e acessos atuais continuarem valendo.</p>
+                <div className="sm:col-span-2"><button disabled={editSaving} className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50">{editSaving && <LoaderCircle className="h-4 w-4 animate-spin" />}{editSaving ? 'Salvando…' : 'Salvar alterações'}</button></div>
+              </form>}
             </div>)}
           </div>
         </section>

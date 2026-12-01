@@ -8,6 +8,7 @@ Testar local, commit, push direto na `main`. Deploy: `npm run cf:deploy` (aplica
 ## Mapa
 - `worker/index.ts`: roteamento, auth por cookie assinado, API por loja (`/s/<slug>/api/*`), `/api/bootstrap`, idempotência e índices.
 - `migrations/`: esquema D1. 0008 índices, 0009 `store_data_version`, 0010 `idempotency_keys`, 0011 reservas (`reservation_offers`, `orders`, `order_items`, `public_rate_limits`, `store_settings.whatsapp_phone`). 0012 custo (`products.cost_cents`, `sale_items.unit_cost_cents`). **Aplicar a migration antes do deploy do Worker.**
+- `src/components/PlatformAdminView.tsx`: painel admin (`/admin`): lista, cria e edita lojas (nome, login, nova senha opcional) via `PATCH /api/admin/stores/:id` (`updateManagedStore` no Worker; o slug não muda; trocar a senha derruba as sessões da loja).
 - `src/App.tsx`: casca, abas (views carregadas com `lazy`), estado do servidor + fila otimista.
 - `src/api/client.ts`: chamadas HTTP e `ApiError`.
 - `src/api/localCache.ts`: IndexedDB com o último estado da loja (abre instantâneo, funciona sem rede).

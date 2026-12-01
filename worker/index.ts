@@ -412,6 +412,26 @@ async function createManagedStore(db: D1Database, env: Env, data: Record<string,
   }
 }
 
+async function updateManagedStore(db: D1Database, env: Env, storeId: number, data: Record<string, any>) {
+  const store = await first<ManagedStore>(db, 'SELECT id,slug,store_name,username,store_type,created_at FROM managed_stores WHERE id=?', storeId);
+  if (!store) return err('Loja não encontrada.', 404);
+  const storeName = String(data.store_name ?? store.store_name).trim().slice(0, 80);
+  const username = String(data.username ?? store.username).trim().toLowerCase();
+  const newPassword = String(data.new_password ?? '');
+  if (!storeName) return err('Informe o nome da loja.');
+  if (!username) return err('Informe o login do responsável.');
+  if (newPassword && newPassword.length < 12) return err('A nova senha deve ter pelo menos 12 caracteres.');
+  await run(db, 'UPDATE managed_stores SET store_name=?,username=? WHERE id=?', storeName, username, storeId);
+  const scoped = scopedDatabase(db, storeId);
+  if (storeName !== store.store_name) await run(scoped, 'UPDATE store_settings SET store_name=?,updated_at=? WHERE id=1', storeName, now());
+  // Trocar a senha gera nova versão de credencial e derruba as sessões abertas da loja.
+  if (newPassword) await saveCredential(scoped, newPassword, env.SESSION_SECRET);
+  storeLookupCache.delete(store.slug);
+  credentialVersionCache.delete(store.slug);
+  console.log(JSON.stringify({ event: 'admin.store_updated', storeId, slug: store.slug, usernameChanged: username !== store.username, passwordChanged: Boolean(newPassword) }));
+  return json({ ...store, store_name: storeName, username } satisfies ManagedStore);
+}
+
 async function isPlatformAuthenticated(req: Request, env: Env, db: D1Database) {
   const cookie=req.headers.get('Cookie')?.split(';').map(x=>x.trim()).find(x=>x.startsWith('platform_session='))?.slice('platform_session='.length);
   if(!cookie||!env.SESSION_SECRET)return false;
@@ -443,6 +463,8 @@ async function handlePlatformApi(req: Request, env: Env): Promise<Response> {
   if(!await isPlatformAuthenticated(req,env,db))return err('Faça login como administrador da plataforma.',401);
   if(path==='/api/admin/stores'&&method==='GET')return json(await all<ManagedStore>(db,'SELECT id,slug,store_name,username,store_type,created_at FROM managed_stores ORDER BY id'));
   if(path==='/api/admin/stores'&&method==='POST')return json(await createManagedStore(db,env,await body(req)),201);
+  const storeMatch=path.match(/^\/api\/admin\/stores\/(\d+)$/);
+  if(storeMatch&&method==='PATCH')return updateManagedStore(db,env,Number(storeMatch[1]),await body(req));
   return err('Rota administrativa não encontrada.',404);
 }
 
