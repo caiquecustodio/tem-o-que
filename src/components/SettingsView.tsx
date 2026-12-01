@@ -1,8 +1,19 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, Gift, ImagePlus, KeyRound, Palette, QrCode, RotateCcw, Save, Store, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
+import type { LucideIcon } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Gift, ImagePlus, KeyRound, QrCode, RotateCcw, Save, Store, Trash2 } from 'lucide-react';
 import type { LoyaltyProgress, LoyaltySettings, PixKeyType, Product, StoreSettings } from '../types';
 import { api } from '../api/client';
 import { buildBillingMessage, buildPixPayload, DEFAULT_BILLING_TEMPLATE, normalizePixKey } from '../utils/pix';
+import {
+  buildSectionPayload,
+  buildSettingsPayload,
+  hasUnsavedLoyaltyChanges,
+  hasUnsavedSectionChanges,
+  mergeSectionFromSaved,
+  settingsToFormValues,
+  type SettingsFormValues,
+  type SettingsSectionId,
+} from '../utils/settings';
 import { generatePixBillingCardImage } from '../utils/pixCardImage';
 import { generateLoyaltyCardImage } from '../utils/loyaltyCardImage';
 
@@ -28,6 +39,156 @@ const KEY_TYPE_OPTIONS: Array<{ value: PixKeyType; label: string; hint: string }
   { value: 'email', label: 'E-mail', hint: 'Ex.: financeiro@loja.com.br' },
   { value: 'aleatoria', label: 'Chave aleatória (EVP)', hint: 'Ex.: 123e4567-e89b-12d3-a456-426614174000' },
 ];
+
+/** Abas que gravam algo: cada uma tem o próprio botão de salvar, sempre no mesmo lugar. */
+type SaveTabId = SettingsSectionId | 'loyalty';
+type SettingsTabId = SaveTabId | 'security';
+
+const TABS: ReadonlyArray<{ id: SettingsTabId; label: string; compactLabel: string; icon: LucideIcon }> = [
+  { id: 'store', label: 'Loja e aparência', compactLabel: 'Loja', icon: Store },
+  { id: 'pix', label: 'Pix', compactLabel: 'Pix', icon: QrCode },
+  { id: 'loyalty', label: 'Fidelidade', compactLabel: 'Fidelidade', icon: Gift },
+  { id: 'billing', label: 'Cobrança', compactLabel: 'Cobrança', icon: CheckCircle2 },
+  { id: 'security', label: 'Segurança', compactLabel: 'Senha', icon: KeyRound },
+];
+
+const SAVE_COPY: Record<SaveTabId, { label: string; savingLabel: string; hint: string; success: string }> = {
+  store: {
+    label: 'Salvar loja e aparência',
+    savingLabel: 'Salvando loja…',
+    hint: 'Grava só o nome, a logo e as cores desta aba.',
+    success: 'Loja e aparência salvas.',
+  },
+  pix: {
+    label: 'Salvar configurações Pix',
+    savingLabel: 'Salvando Pix…',
+    hint: 'Grava só a chave, o WhatsApp, o recebedor e a cidade desta aba.',
+    success: 'Dados do Pix salvos. A página de pedidos já usa a nova chave.',
+  },
+  billing: {
+    label: 'Salvar mensagem de cobrança',
+    savingLabel: 'Salvando mensagem…',
+    hint: 'Grava só a mensagem padrão desta aba.',
+    success: 'Mensagem de cobrança salva.',
+  },
+  loyalty: {
+    label: 'Salvar cartão fidelidade',
+    savingLabel: 'Salvando cartão…',
+    hint: 'Grava só as regras do cartão desta aba. Pix e loja têm botões próprios.',
+    success: 'Cartão fidelidade salvo e aplicado nas próximas compras.',
+  },
+};
+
+// Tokens locais de componente: um único lugar para manter ritmo, foco e alvo de toque.
+const labelClass = 'mb-1 block text-xs font-semibold text-slate-700';
+const fieldClass = 'min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 transition-colors focus-visible:border-emerald-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/25';
+const primaryButtonClass = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-800 active:bg-emerald-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600';
+const secondaryButtonClass = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-slate-100 px-3.5 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600';
+const dangerButtonClass = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600';
+const quietButtonClass = 'inline-flex min-h-11 items-center gap-1.5 rounded-lg px-1 text-xs font-medium text-slate-600 transition-colors hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:text-slate-600';
+const DEFAULT_COLORS = { primary: '#047857', secondary: '#f59e0b' };
+
+type Feedback = { type: 'success' | 'error'; text: string };
+
+function InlineFeedback({ feedback }: { feedback: Feedback | null }) {
+  if (!feedback) return null;
+  return (
+    <div
+      role={feedback.type === 'error' ? 'alert' : 'status'}
+      aria-live="polite"
+      className={`flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-sm ${
+        feedback.type === 'success' ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-red-200 bg-red-50 text-red-900'
+      }`}
+    >
+      {feedback.type === 'success'
+        ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        : <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />}
+      <span>{feedback.text}</span>
+    </div>
+  );
+}
+
+function UnsavedNotice({ children }: { children: ReactNode }) {
+  return (
+    <p role="status" className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+      <span>{children}</span>
+    </p>
+  );
+}
+
+/** Selo único de rascunho: toda prévia avisa do mesmo jeito, no mesmo lugar. */
+function DraftBadge() {
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+      <AlertCircle className="h-3 w-3" aria-hidden="true" />
+      Prévia do rascunho
+    </span>
+  );
+}
+
+function SectionHeader({ icon: Icon, title, description, action }: {
+  icon: LucideIcon;
+  title: string;
+  description?: string;
+  action?: ReactNode;
+}) {
+  return (
+    <div className={`flex gap-3 border-b border-slate-100 pb-3 ${action ? 'items-start justify-between' : 'items-center'}`}>
+      <div className="flex items-start gap-2.5">
+        <Icon className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
+        <div>
+          <h2 className="text-base font-semibold text-slate-900">{title}</h2>
+          {description && <p className="mt-0.5 text-xs text-slate-500">{description}</p>}
+        </div>
+      </div>
+      {action}
+    </div>
+  );
+}
+
+function SettingsField({ id, label, hint, className = '', children }: {
+  id: string;
+  label: string;
+  hint?: ReactNode;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className={className}>
+      <label htmlFor={id} className={labelClass}>{label}</label>
+      {children}
+      {hint && <p className="mt-1 text-xs text-slate-500">{hint}</p>}
+    </div>
+  );
+}
+
+/** Único bloco de salvamento da tela: feedback, estado pendente e ação ficam juntos. */
+function SaveBar({ feedback, hasChanges, disabled = false, saving, saveLabel, savingLabel, hint, onSave }: {
+  feedback: Feedback | null;
+  hasChanges: boolean;
+  disabled?: boolean;
+  saving: boolean;
+  saveLabel: string;
+  savingLabel: string;
+  hint: string;
+  onSave: () => void;
+}) {
+  return (
+    <div className="space-y-3 border-t border-slate-200 pt-4">
+      <InlineFeedback feedback={feedback} />
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <p className={`text-xs ${hasChanges ? 'font-medium text-amber-900' : 'text-slate-500'}`}>
+          {hasChanges ? hint : 'Nada pendente nesta aba.'}
+        </p>
+        <button type="button" onClick={onSave} disabled={saving || !hasChanges || disabled} aria-busy={saving} className={primaryButtonClass}>
+          <Save className="h-4 w-4" aria-hidden="true" />
+          {saving ? savingLabel : saveLabel}
+        </button>
+      </div>
+    </div>
+  );
+}
 
 const TEMPLATE_VARS: Array<{ token: string; label: string }> = [
   { token: '{cliente}', label: 'Nome do cliente' },
@@ -65,82 +226,96 @@ async function resizeLogoFile(file: File): Promise<string> {
   }
 }
 
-export function SettingsView({ settings, loyaltySettings, products, onSettingsUpdated, onLoyaltySettingsUpdated }: SettingsViewProps) {
-  const [activeSection, setActiveSection] = useState<'store' | 'pix' | 'loyalty' | 'billing' | 'security'>('store');
-  const [storeName, setStoreName] = useState(settings?.store_name || 'Marlene Interprise');
-  const [logoDataUrl, setLogoDataUrl] = useState(settings?.logo_data_url || '');
-  const [pixKey, setPixKey] = useState(settings?.pix_key || '');
-  const [pixKeyType, setPixKeyType] = useState<PixKeyType>(settings?.pix_key_type || 'auto');
-  const [beneficiaryName, setBeneficiaryName] = useState(settings?.pix_beneficiary_name || 'MARLENE INTERPRISE');
-  const [city, setCity] = useState(settings?.pix_city || 'SAO PAULO');
-  const [whatsappPhone, setWhatsappPhone] = useState(settings?.whatsapp_phone || '');
-  const [template, setTemplate] = useState(settings?.billing_message_template || DEFAULT_BILLING_TEMPLATE);
-  const [brandPrimaryColor, setBrandPrimaryColor] = useState(settings?.brand_primary_color || '#047857');
-  const [brandSecondaryColor, setBrandSecondaryColor] = useState(settings?.brand_secondary_color || '#f59e0b');
-  const [loyaltyDraft, setLoyaltyDraft] = useState<LoyaltySettings>(loyaltySettings ?? DEFAULT_LOYALTY);
-  const [loyaltySaving, setLoyaltySaving] = useState(false);
-  const [loyaltyFeedback, setLoyaltyFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-  const [loyaltyPreviewUrl, setLoyaltyPreviewUrl] = useState('');
+/**
+ * Reaplica o valor do servidor só quando não há rascunho pendente,
+ * para uma atualização de fundo nunca apagar o que está sendo digitado.
+ */
+function useServerSync<T>(serverValue: T | null, isDirty: () => boolean, apply: (value: T) => void) {
+  const isDirtyRef = useRef(isDirty);
+  const applyRef = useRef(apply);
+  isDirtyRef.current = isDirty;
+  applyRef.current = apply;
 
-  const [saving, setSaving] = useState(false);
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  useEffect(() => {
+    if (!serverValue || isDirtyRef.current()) return;
+    applyRef.current(serverValue);
+  }, [serverValue]);
+}
+
+export function SettingsView({ settings, loyaltySettings, products, onSettingsUpdated, onLoyaltySettingsUpdated }: SettingsViewProps) {
+  const [activeSection, setActiveSection] = useState<SettingsTabId>('store');
+  const [form, setForm] = useState<SettingsFormValues>(() => settingsToFormValues(settings));
+  const [loyaltyDraft, setLoyaltyDraft] = useState<LoyaltySettings>(loyaltySettings ?? DEFAULT_LOYALTY);
+  const [loyaltyPreviewUrl, setLoyaltyPreviewUrl] = useState('');
+  // Um estado só para as quatro abas: o feedback sempre aparece na aba que salvou.
+  const [savingTab, setSavingTab] = useState<SaveTabId | null>(null);
+  const [feedback, setFeedback] = useState<{ tab: SaveTabId; message: Feedback } | null>(null);
   const [previewCardUrl, setPreviewCardUrl] = useState<string>('');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [passwordFeedback, setPasswordFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [passwordFeedback, setPasswordFeedback] = useState<Feedback | null>(null);
   const [changingPassword, setChangingPassword] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    if (settings) {
-      setStoreName(settings.store_name || 'Marlene Interprise');
-      setLogoDataUrl(settings.logo_data_url || '');
-      setPixKey(settings.pix_key || '');
-      setPixKeyType(settings.pix_key_type || 'auto');
-      setBeneficiaryName(settings.pix_beneficiary_name || 'MARLENE INTERPRISE');
-      setCity(settings.pix_city || 'SAO PAULO');
-      setWhatsappPhone(settings.whatsapp_phone || '');
-      setTemplate(settings.billing_message_template || DEFAULT_BILLING_TEMPLATE);
-      setBrandPrimaryColor(settings.brand_primary_color || '#047857');
-      setBrandSecondaryColor(settings.brand_secondary_color || '#f59e0b');
-    }
-  }, [settings]);
+  const visibleTabs = useMemo(
+    () => (import.meta.env.PROD ? TABS : TABS.filter((tab) => tab.id !== 'security')),
+    []
+  );
+
+  const formValues: SettingsFormValues = form;
+
+  // Uma única payload alimenta a prévia; cada seção salva a sua versão escopada.
+  const settingsPayload = useMemo(() => buildSettingsPayload(formValues, settings), [formValues, settings]);
+
+  // Uma fonte só de "tem alteração pendente?" por aba: alimenta abas, avisos e rodapés.
+  const hasChangesByTab: Record<SaveTabId, boolean> = useMemo(
+    () => ({
+      store: hasUnsavedSectionChanges(settings, formValues, 'store'),
+      pix: hasUnsavedSectionChanges(settings, formValues, 'pix'),
+      billing: hasUnsavedSectionChanges(settings, formValues, 'billing'),
+      loyalty: hasUnsavedLoyaltyChanges(loyaltySettings, loyaltyDraft),
+    }),
+    [settings, formValues, loyaltySettings, loyaltyDraft]
+  );
+
+  const hasAnyChanges = Object.values(hasChangesByTab).some(Boolean);
+  const hasAnyChangesRef = useRef(hasAnyChanges);
+  hasAnyChangesRef.current = hasAnyChanges;
+
+  // Atualização do servidor em segundo plano não pode apagar o que está sendo digitado.
+  useServerSync(settings, () => hasAnyChangesRef.current, (next) => setForm(settingsToFormValues(next)));
+  useServerSync(loyaltySettings, () => hasChangesByTab.loyalty, (next) => setLoyaltyDraft(next));
 
   useEffect(() => {
-    if (loyaltySettings) setLoyaltyDraft(loyaltySettings);
-  }, [loyaltySettings]);
-
-  const normalizedKey = useMemo(() => normalizePixKey(pixKey, pixKeyType), [pixKey, pixKeyType]);
-
-  const samplePayload = useMemo(() => {
-    if (!normalizedKey) return '';
-    return buildPixPayload({
-      pixKey,
-      keyType: pixKeyType,
-      beneficiaryName,
-      city,
-      amountCents: 2450,
-      txid: 'MARLENEEXEMPLO',
-    });
-  }, [normalizedKey, pixKey, pixKeyType, beneficiaryName, city]);
+    if (!hasAnyChanges) return;
+    const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warnBeforeLeaving);
+    return () => window.removeEventListener('beforeunload', warnBeforeLeaving);
+  }, [hasAnyChanges]);
 
   const draftSettings: StoreSettings = useMemo(
-    () => ({
-      id: 1,
-      store_name: storeName.trim() || 'Marlene Interprise',
-      logo_data_url: logoDataUrl,
-      pix_key: pixKey.trim(),
-      pix_key_type: pixKeyType,
-      pix_beneficiary_name: beneficiaryName.trim() || 'MARLENE INTERPRISE',
-      pix_city: city.trim() || 'SAO PAULO',
-      whatsapp_phone: whatsappPhone,
-      billing_message_template: template,
-      brand_primary_color: brandPrimaryColor,
-      brand_secondary_color: brandSecondaryColor,
-      updated_at: new Date().toISOString(),
-    }),
-    [storeName, logoDataUrl, pixKey, pixKeyType, beneficiaryName, city, whatsappPhone, template, brandPrimaryColor, brandSecondaryColor]
+    () => ({ id: settings?.id ?? 1, ...settingsPayload, updated_at: settings?.updated_at ?? new Date().toISOString() }),
+    [settings, settingsPayload]
+  );
+
+  const normalizedKey = useMemo(() => normalizePixKey(formValues.pixKey, formValues.pixKeyType), [formValues.pixKey, formValues.pixKeyType]);
+
+  const samplePayload = useMemo(
+    () => normalizedKey
+      ? buildPixPayload({
+          pixKey: normalizedKey,
+          keyType: formValues.pixKeyType,
+          beneficiaryName: draftSettings.pix_beneficiary_name,
+          city: draftSettings.pix_city,
+          amountCents: 2450,
+          txid: 'EXEMPLO',
+        })
+      : '',
+    [normalizedKey, formValues.pixKeyType, draftSettings.pix_beneficiary_name, draftSettings.pix_city]
   );
 
   const sampleMessage = useMemo(
@@ -178,68 +353,64 @@ export function SettingsView({ settings, loyaltySettings, products, onSettingsUp
     };
   }, [draftSettings, samplePayload]);
 
-  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const updateForm = (patch: Partial<SettingsFormValues>) => {
+    setForm((current) => ({ ...current, ...patch }));
+    setFeedback(null);
+  };
+
+  const updateLoyalty = (patch: Partial<LoyaltySettings>) => {
+    setLoyaltyDraft((current) => ({ ...current, ...patch }));
+    setFeedback(null);
+  };
+
+  const handleLogoUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setFeedback(null);
     try {
       const resized = await resizeLogoFile(file);
-      setLogoDataUrl(resized);
+      updateForm({ logoDataUrl: resized });
     } catch (err) {
-      setFeedback({ type: 'error', text: (err as Error).message });
+      setFeedback({ tab: 'store', message: { type: 'error', text: (err as Error).message } });
     } finally {
       e.target.value = '';
     }
   };
 
-  const handleSave = async () => {
-    setSaving(true);
+  // Uma única rotina de salvamento para as quatro abas; muda só a payload.
+  const handleSave = async (tab: SaveTabId) => {
+    setSavingTab(tab);
     setFeedback(null);
     try {
-      const updated = await api.updateSettings({
-        store_name: storeName.trim() || 'Marlene Interprise',
-        logo_data_url: logoDataUrl,
-        pix_key: pixKey.trim(),
-        pix_key_type: pixKeyType,
-        pix_beneficiary_name: beneficiaryName.trim() || 'MARLENE INTERPRISE',
-        pix_city: city.trim() || 'SAO PAULO',
-        whatsapp_phone: whatsappPhone,
-        billing_message_template: template,
-        brand_primary_color: brandPrimaryColor,
-        brand_secondary_color: brandSecondaryColor,
-      });
-      onSettingsUpdated(updated);
-      setFeedback({ type: 'success', text: 'Configurações da loja e Pix salvas com sucesso.' });
+      if (tab === 'loyalty') {
+        const updated = await api.updateLoyaltySettings({
+          enabled: loyaltyDraft.enabled,
+          mode: loyaltyDraft.mode,
+          card_title: loyaltyDraft.card_title,
+          card_message: loyaltyDraft.card_message,
+          card_color: loyaltyDraft.card_color,
+          product_id: loyaltyDraft.product_id,
+          product_quantity: loyaltyDraft.product_quantity,
+          reward_quantity: loyaltyDraft.reward_quantity,
+          purchase_threshold: loyaltyDraft.purchase_threshold,
+          reward_credits: loyaltyDraft.reward_credits,
+        });
+        setLoyaltyDraft(updated);
+        onLoyaltySettingsUpdated(updated);
+        setFeedback({
+          tab,
+          message: { type: 'success', text: updated.enabled ? SAVE_COPY.loyalty.success : 'Cartão fidelidade desativado.' },
+        });
+      } else {
+        const updated = await api.updateSettings(buildSectionPayload(formValues, settings, tab));
+        onSettingsUpdated(updated);
+        setForm((current) => mergeSectionFromSaved(current, updated, tab));
+        setFeedback({ tab, message: { type: 'success', text: SAVE_COPY[tab].success } });
+      }
     } catch (err) {
-      setFeedback({ type: 'error', text: (err as Error).message });
+      setFeedback({ tab, message: { type: 'error', text: (err as Error).message } });
     } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleSaveLoyalty = async () => {
-    setLoyaltySaving(true);
-    setLoyaltyFeedback(null);
-    try {
-      const updated = await api.updateLoyaltySettings({
-        enabled: loyaltyDraft.enabled,
-        mode: loyaltyDraft.mode,
-        card_title: loyaltyDraft.card_title,
-        card_message: loyaltyDraft.card_message,
-        card_color: loyaltyDraft.card_color,
-        product_id: loyaltyDraft.product_id,
-        product_quantity: loyaltyDraft.product_quantity,
-        reward_quantity: loyaltyDraft.reward_quantity,
-        purchase_threshold: loyaltyDraft.purchase_threshold,
-        reward_credits: loyaltyDraft.reward_credits,
-      });
-      setLoyaltyDraft(updated);
-      onLoyaltySettingsUpdated(updated);
-      setLoyaltyFeedback({ type: 'success', text: updated.enabled ? 'Programa fidelidade salvo e atualizado.' : 'Programa fidelidade desativado.' });
-    } catch (err) {
-      setLoyaltyFeedback({ type: 'error', text: (err as Error).message });
-    } finally {
-      setLoyaltySaving(false);
+      setSavingTab(null);
     }
   };
 
@@ -248,13 +419,13 @@ export function SettingsView({ settings, loyaltySettings, products, onSettingsUp
     const previewProgress: LoyaltyProgress = loyaltyDraft.mode === 'product'
       ? { mode: 'product', total_purchases: 2, total_product_units: 2, progress: Math.min(2, loyaltyDraft.product_quantity - 1), target: loyaltyDraft.product_quantity, rewards: 0, credits: 0, product_name: products.find((product) => product.id === loyaltyDraft.product_id)?.name ?? 'Produto' }
       : { mode: 'general', total_purchases: 2, total_product_units: 0, progress: Math.min(2, loyaltyDraft.purchase_threshold - 1), target: loyaltyDraft.purchase_threshold, rewards: 0, credits: 0, product_name: '' };
-    generateLoyaltyCardImage({ config: loyaltyDraft, progress: previewProgress, customerName: 'Nome do cliente', storeName: storeName || 'Sua loja', logoDataUrl })
+    generateLoyaltyCardImage({ config: loyaltyDraft, progress: previewProgress, customerName: 'Nome do cliente', storeName: formValues.storeName || 'Sua loja', logoDataUrl: formValues.logoDataUrl })
       .then((url) => { if (active) setLoyaltyPreviewUrl(url); })
       .catch(() => { if (active) setLoyaltyPreviewUrl(''); });
     return () => { active = false; };
-  }, [loyaltyDraft, products, storeName, logoDataUrl]);
+  }, [loyaltyDraft, products, formValues.storeName, formValues.logoDataUrl]);
 
-  const handleChangePassword = async (event: React.FormEvent) => {
+  const handleChangePassword = async (event: FormEvent) => {
     event.preventDefault();
     setChangingPassword(true);
     setPasswordFeedback(null);
@@ -271,52 +442,93 @@ export function SettingsView({ settings, loyaltySettings, products, onSettingsUp
     }
   };
 
-  const selectedTypeHint = KEY_TYPE_OPTIONS.find((o) => o.value === pixKeyType)?.hint ?? '';
+  const selectedTypeHint = KEY_TYPE_OPTIONS.find((o) => o.value === formValues.pixKeyType)?.hint ?? '';
+  // Sem produto escolhido, a promoção por produto não tem como valer: o botão avisa em vez de falhar.
+  const loyaltyBlocked = Boolean(loyaltyDraft.enabled) && loyaltyDraft.mode === 'product' && !loyaltyDraft.product_id;
+  const changesByTab: Record<SettingsTabId, boolean> = { ...hasChangesByTab, security: false };
+
+  const feedbackFor = (tab: SaveTabId): Feedback | null => (feedback?.tab === tab ? feedback.message : null);
+
+  // Um único modelo de aviso e de rodapé de salvamento, repetido nas quatro abas.
+  const unsavedNotice = (tab: SaveTabId) =>
+    hasChangesByTab[tab] ? (
+      <UnsavedNotice>
+        Alterações não salvas nesta aba. Use “{SAVE_COPY[tab].label}”, no fim desta aba, para gravar.
+      </UnsavedNotice>
+    ) : null;
+
+  const sectionSaveBar = (tab: SaveTabId, disabled = false) => (
+    <SaveBar
+      feedback={feedbackFor(tab)}
+      hasChanges={hasChangesByTab[tab]}
+      disabled={disabled}
+      saving={savingTab === tab}
+      saveLabel={SAVE_COPY[tab].label}
+      savingLabel={SAVE_COPY[tab].savingLabel}
+      hint={SAVE_COPY[tab].hint}
+      onSave={() => handleSave(tab)}
+    />
+  );
 
   return (
     <div className="space-y-6">
-      {feedback && (
-        <div
-          className={`px-4 py-3 rounded-2xl border text-sm flex items-center gap-2.5 ${
-            feedback.type === 'success'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-              : 'bg-red-50 border-red-200 text-red-900'
-          }`}
-        >
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{feedback.text}</span>
-        </div>
-      )}
-
-      <nav aria-label="Seções da gestão da loja" className="grid grid-cols-2 gap-2 rounded-2xl border border-slate-200 bg-white p-2 sm:grid-cols-3 lg:grid-cols-5">
-        {([
-          { id: 'store', label: 'Loja e aparência', icon: Store },
-          { id: 'pix', label: 'Pix', icon: QrCode },
-          { id: 'loyalty', label: 'Fidelidade', icon: Gift },
-          { id: 'billing', label: 'Cobrança', icon: CheckCircle2 },
-          ...(import.meta.env.PROD ? [{ id: 'security' as const, label: 'Segurança', icon: KeyRound }] : []),
-        ] as const).map(({ id, label, icon: Icon }) => (
-          <button key={id} type="button" onClick={() => setActiveSection(id)} aria-current={activeSection === id ? 'page' : undefined}
-            className={`inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition-colors sm:text-sm ${activeSection === id ? 'bg-emerald-700 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
-            <Icon className="h-4 w-4" />{label}
-          </button>
-        ))}
-      </nav>
+      <div role="tablist" aria-label="Seções da gestão da loja" className="grid grid-cols-2 gap-2 rounded-2xl border border-slate-200 bg-white p-2 sm:grid-cols-3 lg:grid-cols-5">
+        {visibleTabs.map(({ id, label, compactLabel, icon: Icon }) => {
+          const isActive = activeSection === id;
+          const isDirty = changesByTab[id];
+          return (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              id={`settings-tab-${id}`}
+              aria-selected={isActive}
+              aria-controls={`settings-panel-${id}`}
+              aria-label={isDirty ? `${label} (alterações não salvas)` : label}
+              onClick={() => setActiveSection(id)}
+              className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 sm:text-sm ${isActive ? 'bg-emerald-700 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
+            >
+              <Icon className="h-4 w-4" aria-hidden="true" />
+              <span className="sm:hidden">{compactLabel}</span>
+              <span className="hidden sm:inline">{label}</span>
+              {isDirty && <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${isActive ? 'bg-amber-300' : 'bg-amber-500'}`} />}
+            </button>
+          );
+        })}
+      </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Settings Form */}
         <div className={`${activeSection === 'loyalty' || activeSection === 'pix' ? 'lg:col-span-7' : 'lg:col-span-12'} space-y-6`}>
           {/* Store Identity & Logo */}
-          {activeSection === 'store' && <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5">
-            <div className="flex items-center gap-2.5 pb-3 border-b border-slate-100">
-              <Store className="w-4 h-4 text-emerald-700" />
-              <h2 className="text-base font-semibold text-slate-900">Identidade e logotipo da loja</h2>
-            </div>
+          {activeSection === 'store' && <section
+            role="tabpanel"
+            id="settings-panel-store"
+            aria-labelledby="settings-tab-store"
+            className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5"
+          >
+            <SectionHeader
+              icon={Store}
+              title="Identidade e logotipo da loja"
+              action={
+                <button
+                  type="button"
+                  onClick={() => updateForm({ brandPrimaryColor: DEFAULT_COLORS.primary, brandSecondaryColor: DEFAULT_COLORS.secondary })}
+                  disabled={formValues.brandPrimaryColor === DEFAULT_COLORS.primary && formValues.brandSecondaryColor === DEFAULT_COLORS.secondary}
+                  className={quietButtonClass}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  Restaurar cores
+                </button>
+              }
+            />
+
+            {unsavedNotice('store')}
 
             <div className="flex flex-col sm:flex-row sm:items-center gap-4">
               <div className="w-20 h-20 rounded-2xl border border-slate-200 bg-slate-50 flex items-center justify-center overflow-hidden shrink-0">
-                {logoDataUrl ? (
-                  <img src={logoDataUrl} alt="Logo da loja" className="w-full h-full object-contain p-1.5" />
+                {formValues.logoDataUrl ? (
+                  <img src={formValues.logoDataUrl} alt="Logo da loja" className="w-full h-full object-contain p-1.5" />
                 ) : (
                   <Store className="w-8 h-8 text-emerald-700" />
                 )}
@@ -334,21 +546,13 @@ export function SettingsView({ settings, loyaltySettings, products, onSettingsUp
                     onChange={handleLogoUpload}
                     className="hidden"
                   />
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="px-3.5 py-2 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-xl inline-flex items-center gap-1.5 cursor-pointer min-h-[38px]"
-                  >
-                    <ImagePlus className="w-3.5 h-3.5" />
-                    {logoDataUrl ? 'Trocar logo' : 'Enviar logo'}
+                  <button type="button" onClick={() => fileInputRef.current?.click()} className={secondaryButtonClass}>
+                    <ImagePlus className="w-3.5 h-3.5" aria-hidden="true" />
+                    {formValues.logoDataUrl ? 'Trocar logo' : 'Enviar logo'}
                   </button>
-                  {logoDataUrl && (
-                    <button
-                      type="button"
-                      onClick={() => setLogoDataUrl('')}
-                      className="px-3 py-2 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 rounded-xl inline-flex items-center gap-1.5 cursor-pointer min-h-[38px]"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
+                  {formValues.logoDataUrl && (
+                    <button type="button" onClick={() => updateForm({ logoDataUrl: '' })} className={dangerButtonClass}>
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                       Remover
                     </button>
                   )}
@@ -356,16 +560,20 @@ export function SettingsView({ settings, loyaltySettings, products, onSettingsUp
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Nome da loja</label>
+            <SettingsField
+              id="store-name"
+              label="Nome da loja"
+              hint="Deixe em branco para manter o nome salvo. Aparece no cabeçalho e nas mensagens de cobrança."
+            >
               <input
+                id="store-name"
                 type="text"
-                value={storeName}
-                onChange={(e) => setStoreName(e.target.value)}
-                placeholder="Ex.: Marlene Interprise"
-                className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                value={formValues.storeName}
+                onChange={(e) => updateForm({ storeName: e.target.value })}
+                placeholder="Ex.: Minhoca Lanches"
+                className={fieldClass}
               />
-            </div>
+            </SettingsField>
 
             <div className="space-y-3 border-t border-slate-100 pt-4">
               <div>
@@ -374,48 +582,41 @@ export function SettingsView({ settings, loyaltySettings, products, onSettingsUp
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <label className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3 py-2.5">
-                  <span><span className="block text-xs font-semibold text-slate-700">Cor principal</span><span className="font-mono text-[11px] text-slate-500">{brandPrimaryColor}</span></span>
-                  <input aria-label="Cor principal da loja" type="color" value={brandPrimaryColor} onChange={(e) => setBrandPrimaryColor(e.target.value)} className="h-9 w-12 cursor-pointer rounded-md border-0 bg-transparent p-0" />
+                  <span><span className="block text-xs font-semibold text-slate-700">Cor principal</span><span className="font-mono text-[11px] text-slate-500">{formValues.brandPrimaryColor}</span></span>
+                  <input aria-label="Cor principal da loja" type="color" value={formValues.brandPrimaryColor} onChange={(e) => updateForm({ brandPrimaryColor: e.target.value })} className="h-9 w-12 cursor-pointer rounded-md border-0 bg-transparent p-0" />
                 </label>
                 <label className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3 py-2.5">
-                  <span><span className="block text-xs font-semibold text-slate-700">Cor secundária</span><span className="font-mono text-[11px] text-slate-500">{brandSecondaryColor}</span></span>
-                  <input aria-label="Cor secundária da loja" type="color" value={brandSecondaryColor} onChange={(e) => setBrandSecondaryColor(e.target.value)} className="h-9 w-12 cursor-pointer rounded-md border-0 bg-transparent p-0" />
+                  <span><span className="block text-xs font-semibold text-slate-700">Cor secundária</span><span className="font-mono text-[11px] text-slate-500">{formValues.brandSecondaryColor}</span></span>
+                  <input aria-label="Cor secundária da loja" type="color" value={formValues.brandSecondaryColor} onChange={(e) => updateForm({ brandSecondaryColor: e.target.value })} className="h-9 w-12 cursor-pointer rounded-md border-0 bg-transparent p-0" />
                 </label>
               </div>
-              <div className="flex items-center gap-3 rounded-xl bg-slate-50 p-3">
-                <button type="button" style={{ backgroundColor: brandPrimaryColor }} className="rounded-lg px-3 py-2 text-xs font-semibold text-white">Botão da loja</button>
-                <div style={{ boxShadow: `inset 0 -3px 0 ${brandSecondaryColor}` }} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700">Prévia do cabeçalho</div>
-                <button type="button" onClick={() => { setBrandPrimaryColor('#047857'); setBrandSecondaryColor('#f59e0b'); }} className="ml-auto text-xs font-medium text-slate-600 hover:text-slate-900">Restaurar padrão</button>
-              </div>
-              <div className="flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  onClick={handleSave}
-                  disabled={saving}
-                  className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  <Save className="h-4 w-4" />
-                  {saving ? 'Salvando cores…' : 'Salvar cores'}
-                </button>
-                {feedback && <p role="status" className={`text-xs ${feedback.type === 'success' ? 'text-emerald-800' : 'text-red-700'}`}>{feedback.text}</p>}
+              <div className="flex flex-wrap items-center gap-3 rounded-xl bg-slate-50 p-3">
+                <span style={{ backgroundColor: formValues.brandPrimaryColor }} className="rounded-lg px-3 py-2 text-xs font-semibold text-white">Botão da loja</span>
+                <div style={{ boxShadow: `inset 0 -3px 0 ${formValues.brandSecondaryColor}` }} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700">Prévia do cabeçalho</div>
               </div>
             </div>
+
+            {sectionSaveBar('store')}
           </section>}
 
           {/* Pix Configuration */}
-          {activeSection === 'pix' && <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
-            <div className="flex items-center gap-2.5 pb-3 border-b border-slate-100">
-              <QrCode className="w-4 h-4 text-emerald-700" />
-              <h2 className="text-base font-semibold text-slate-900">Configuração da Chave Pix</h2>
-            </div>
+          {activeSection === 'pix' && <section
+            role="tabpanel"
+            id="settings-panel-pix"
+            aria-labelledby="settings-tab-pix"
+            className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4"
+          >
+            <SectionHeader icon={QrCode} title="Configuração da chave Pix" />
+
+            {unsavedNotice('pix')}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Tipo de chave Pix</label>
+              <SettingsField id="pix-key-type" label="Tipo de chave Pix">
                 <select
-                  value={pixKeyType}
-                  onChange={(e) => setPixKeyType(e.target.value as PixKeyType)}
-                  className="w-full px-3 py-2.5 text-sm border border-slate-200 rounded-xl bg-white"
+                  id="pix-key-type"
+                  value={formValues.pixKeyType}
+                  onChange={(e) => updateForm({ pixKeyType: e.target.value as PixKeyType })}
+                  className={fieldClass}
                 >
                   {KEY_TYPE_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
@@ -423,226 +624,230 @@ export function SettingsView({ settings, loyaltySettings, products, onSettingsUp
                     </option>
                   ))}
                 </select>
-              </div>
+              </SettingsField>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Sua Chave Pix</label>
+              <SettingsField id="pix-key" label="Sua chave Pix">
                 <input
+                  id="pix-key"
                   type="text"
-                  value={pixKey}
-                  onChange={(e) => setPixKey(e.target.value)}
+                  value={formValues.pixKey}
+                  onChange={(e) => updateForm({ pixKey: e.target.value })}
                   placeholder={selectedTypeHint}
-                  className="w-full px-3 py-2.5 text-sm font-mono border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                  className={`${fieldClass} font-mono`}
                 />
-              </div>
+              </SettingsField>
             </div>
 
-            {pixKey.trim() && (
+            {formValues.pixKey.trim() && (
               <p className="text-xs text-slate-500">
-                Chave codificada no QR Code:{' '}
+                Chave que vai no QR Code e no copia e cola:{' '}
                 <span className="font-mono font-semibold text-slate-800">{normalizedKey}</span>
               </p>
             )}
 
-            <div>
-              <label htmlFor="store-whatsapp" className="block text-xs font-semibold text-slate-700 mb-1">WhatsApp da loja (com DDD)</label>
+            <SettingsField
+              id="store-whatsapp"
+              label="WhatsApp da loja (com DDD)"
+              hint="Usado no botão “Enviar comprovante” da página de pedidos. Deixe em branco para remover o número."
+            >
               <input
                 id="store-whatsapp"
                 type="tel"
                 inputMode="numeric"
-                value={whatsappPhone}
-                onChange={(e) => setWhatsappPhone(e.target.value)}
-                placeholder="81999990000"
-                className="w-full px-3 py-2.5 text-sm font-mono border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                value={formValues.whatsappPhone}
+                onChange={(e) => updateForm({ whatsappPhone: e.target.value })}
+                placeholder="85999990000"
+                className={`${fieldClass} font-mono`}
               />
-              <p className="mt-1 text-xs text-slate-500">Usado no botão "Enviar comprovante" da página de pedidos.</p>
-            </div>
+            </SettingsField>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Nome do recebedor (até 25 caracteres)</label>
+              <SettingsField
+                id="pix-beneficiary"
+                label="Nome do recebedor (até 25 caracteres)"
+                hint="Aparece no comprovante do cliente. Ex.: MINHOCA LANCHES."
+              >
                 <input
+                  id="pix-beneficiary"
                   type="text"
                   maxLength={25}
-                  value={beneficiaryName}
-                  onChange={(e) => setBeneficiaryName(e.target.value)}
-                  placeholder="MARLENE INTERPRISE"
-                  className="w-full px-3 py-2.5 text-sm border border-slate-200 rounded-xl"
+                  value={formValues.beneficiaryName}
+                  onChange={(e) => updateForm({ beneficiaryName: e.target.value })}
+                  placeholder="Ex.: MINHOCA LANCHES"
+                  className={fieldClass}
                 />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Cidade do recebedor</label>
+              </SettingsField>
+              <SettingsField id="pix-city" label="Cidade do recebedor" hint="Só a cidade, sem estado.">
                 <input
+                  id="pix-city"
                   type="text"
                   maxLength={15}
-                  value={city}
-                  onChange={(e) => setCity(e.target.value)}
-                  placeholder="SAO PAULO"
-                  className="w-full px-3 py-2.5 text-sm border border-slate-200 rounded-xl"
+                  value={formValues.city}
+                  onChange={(e) => updateForm({ city: e.target.value })}
+                  placeholder="Ex.: FORTALEZA"
+                  className={fieldClass}
                 />
-              </div>
+              </SettingsField>
             </div>
+
+            {sectionSaveBar('pix')}
           </section>}
 
           {/* Loyalty Program */}
-          {activeSection === 'loyalty' && <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
-            <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2.5">
-                <Gift className="h-4 w-4 text-emerald-700" />
-                <div>
-                  <h2 className="text-base font-semibold text-slate-900">Cartão fidelidade</h2>
-                  <p className="mt-0.5 text-xs text-slate-500">Configure a regra e a imagem que será atualizada nas compras.</p>
-                </div>
-              </div>
-              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700">
-                <input type="checkbox" checked={Boolean(loyaltyDraft.enabled)} onChange={(e) => setLoyaltyDraft((current) => ({ ...current, enabled: e.target.checked ? 1 : 0 }))} className="h-4 w-4 accent-emerald-700" />
-                Ativar
-              </label>
-            </div>
+          {activeSection === 'loyalty' && <section
+            role="tabpanel"
+            id="settings-panel-loyalty"
+            aria-labelledby="settings-tab-loyalty"
+            className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4"
+          >
+            <SectionHeader
+              icon={Gift}
+              title="Cartão fidelidade"
+              description="Configure a regra e a imagem que será atualizada nas compras."
+              action={
+                <label className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700">
+                  <input type="checkbox" checked={Boolean(loyaltyDraft.enabled)} onChange={(e) => updateLoyalty({ enabled: e.target.checked ? 1 : 0 })} className="h-4 w-4 accent-emerald-700" />
+                  Ativar
+                </label>
+              }
+            />
+
+            {unsavedNotice('loyalty')}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">Tipo de fidelidade</label>
-                <select value={loyaltyDraft.mode} onChange={(e) => setLoyaltyDraft((current) => ({ ...current, mode: e.target.value as LoyaltySettings['mode'] }))} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm">
+              <SettingsField id="loyalty-mode" label="Tipo de fidelidade">
+                <select id="loyalty-mode" value={loyaltyDraft.mode} onChange={(e) => updateLoyalty({ mode: e.target.value as LoyaltySettings['mode'] })} className={fieldClass}>
                   <option value="product">Por produto</option>
                   <option value="general">Por compras gerais</option>
                 </select>
-              </div>
+              </SettingsField>
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">Cor principal do cartão</label>
-                <div className="flex h-[42px] items-center gap-3 rounded-xl border border-slate-200 px-3">
-                  <input type="color" value={loyaltyDraft.card_color} onChange={(e) => setLoyaltyDraft((current) => ({ ...current, card_color: e.target.value }))} className="h-7 w-9 cursor-pointer border-0 bg-transparent p-0" />
+                <label htmlFor="loyalty-color" className={labelClass}>Cor principal do cartão</label>
+                <div className="flex min-h-11 items-center gap-3 rounded-xl border border-slate-200 px-3">
+                  <input id="loyalty-color" type="color" value={loyaltyDraft.card_color} onChange={(e) => updateLoyalty({ card_color: e.target.value })} className="h-9 w-12 cursor-pointer border-0 bg-transparent p-0" />
                   <span className="font-mono text-xs text-slate-600">{loyaltyDraft.card_color}</span>
                 </div>
               </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">Título do cartão</label>
-                <input maxLength={48} value={loyaltyDraft.card_title} onChange={(e) => setLoyaltyDraft((current) => ({ ...current, card_title: e.target.value }))} className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm" placeholder="Ex.: Clube do Cuscuz" />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">Mensagem no cartão</label>
-                <input maxLength={120} value={loyaltyDraft.card_message} onChange={(e) => setLoyaltyDraft((current) => ({ ...current, card_message: e.target.value }))} className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm" placeholder="Ex.: Obrigado por comprar com a gente!" />
-              </div>
+              <SettingsField id="loyalty-title" label="Título do cartão">
+                <input id="loyalty-title" maxLength={48} value={loyaltyDraft.card_title} onChange={(e) => updateLoyalty({ card_title: e.target.value })} className={fieldClass} placeholder="Ex.: Clube do Cuscuz" />
+              </SettingsField>
+              <SettingsField id="loyalty-message" label="Mensagem no cartão">
+                <input id="loyalty-message" maxLength={120} value={loyaltyDraft.card_message} onChange={(e) => updateLoyalty({ card_message: e.target.value })} className={fieldClass} placeholder="Ex.: Obrigado por comprar com a gente!" />
+              </SettingsField>
             </div>
 
             {loyaltyDraft.mode === 'product' ? (
               <div className="rounded-xl border border-emerald-100 bg-emerald-50/60 p-4 space-y-3">
                 <p className="text-xs font-semibold text-emerald-950">Exemplo: compre X unidades do produto escolhido e ganhe Y de recompensa.</p>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="sm:col-span-3">
-                    <label className="mb-1 block text-xs font-semibold text-slate-700">Produto da promoção</label>
-                    <select value={loyaltyDraft.product_id ?? ''} onChange={(e) => setLoyaltyDraft((current) => ({ ...current, product_id: e.target.value ? Number(e.target.value) : null }))} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm">
+                  <SettingsField id="loyalty-product" label="Produto da promoção" className="sm:col-span-3">
+                    <select id="loyalty-product" value={loyaltyDraft.product_id ?? ''} onChange={(e) => updateLoyalty({ product_id: e.target.value ? Number(e.target.value) : null })} className={fieldClass}>
                       <option value="">Selecione um produto</option>
                       {products.map((product) => <option key={product.id} value={product.id}>{product.name}</option>)}
                     </select>
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-700">A cada quantas unidades?</label>
-                    <input type="number" min={1} max={10000} value={loyaltyDraft.product_quantity} onChange={(e) => setLoyaltyDraft((current) => ({ ...current, product_quantity: Number(e.target.value) }))} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm" />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-700">Quantas ganha?</label>
-                    <input type="number" min={1} max={10000} value={loyaltyDraft.reward_quantity} onChange={(e) => setLoyaltyDraft((current) => ({ ...current, reward_quantity: Number(e.target.value) }))} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm" />
-                  </div>
+                  </SettingsField>
+                  <SettingsField id="loyalty-product-quantity" label="A cada quantas unidades?">
+                    <input id="loyalty-product-quantity" type="number" min={1} max={10000} value={loyaltyDraft.product_quantity} onChange={(e) => updateLoyalty({ product_quantity: Number(e.target.value) })} className={fieldClass} />
+                  </SettingsField>
+                  <SettingsField id="loyalty-reward-quantity" label="Quantas ganha?">
+                    <input id="loyalty-reward-quantity" type="number" min={1} max={10000} value={loyaltyDraft.reward_quantity} onChange={(e) => updateLoyalty({ reward_quantity: Number(e.target.value) })} className={fieldClass} />
+                  </SettingsField>
                 </div>
               </div>
             ) : (
               <div className="rounded-xl border border-emerald-100 bg-emerald-50/60 p-4 space-y-3">
                 <p className="text-xs font-semibold text-emerald-950">Defina quantas compras contam para liberar créditos.</p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-700">A cada quantas compras?</label>
-                    <input type="number" min={1} max={10000} value={loyaltyDraft.purchase_threshold} onChange={(e) => setLoyaltyDraft((current) => ({ ...current, purchase_threshold: Number(e.target.value) }))} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm" />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-700">Quantos créditos ganha?</label>
-                    <input type="number" min={1} max={10000} value={loyaltyDraft.reward_credits} onChange={(e) => setLoyaltyDraft((current) => ({ ...current, reward_credits: Number(e.target.value) }))} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm" />
-                  </div>
+                  <SettingsField id="loyalty-purchase-threshold" label="A cada quantas compras?">
+                    <input id="loyalty-purchase-threshold" type="number" min={1} max={10000} value={loyaltyDraft.purchase_threshold} onChange={(e) => updateLoyalty({ purchase_threshold: Number(e.target.value) })} className={fieldClass} />
+                  </SettingsField>
+                  <SettingsField id="loyalty-reward-credits" label="Quantos créditos ganha?">
+                    <input id="loyalty-reward-credits" type="number" min={1} max={10000} value={loyaltyDraft.reward_credits} onChange={(e) => updateLoyalty({ reward_credits: Number(e.target.value) })} className={fieldClass} />
+                  </SettingsField>
                 </div>
               </div>
             )}
 
-            {loyaltyFeedback && <p role="status" className={`rounded-xl px-3 py-2.5 text-xs ${loyaltyFeedback.type === 'success' ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-800'}`}>{loyaltyFeedback.text}</p>}
-            <button type="button" onClick={handleSaveLoyalty} disabled={loyaltySaving || (Boolean(loyaltyDraft.enabled) && loyaltyDraft.mode === 'product' && !loyaltyDraft.product_id)} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50">
-              <Save className="h-4 w-4" />{loyaltySaving ? 'Salvando cartão...' : 'Salvar cartão fidelidade'}
-            </button>
+            {sectionSaveBar('loyalty', loyaltyBlocked)}
           </section>}
 
           {/* Billing Message Template */}
-          {activeSection === 'billing' && <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
-            <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
-              <h2 className="text-base font-semibold text-slate-900">Mensagem padrão de cobrança</h2>
-              <button
-                type="button"
-                onClick={() => setTemplate(DEFAULT_BILLING_TEMPLATE)}
-                className="text-xs font-medium text-slate-600 hover:text-slate-900 inline-flex items-center gap-1 cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                Restaurar padrão
-              </button>
-            </div>
+          {activeSection === 'billing' && <section
+            role="tabpanel"
+            id="settings-panel-billing"
+            aria-labelledby="settings-tab-billing"
+            className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4"
+          >
+            <SectionHeader
+              icon={CheckCircle2}
+              title="Mensagem padrão de cobrança"
+              description="Texto enviado no botão de cobrança pelo WhatsApp."
+              action={
+                <button
+                  type="button"
+                  onClick={() => updateForm({ template: DEFAULT_BILLING_TEMPLATE })}
+                  disabled={!formValues.template.trim() || formValues.template.trim() === DEFAULT_BILLING_TEMPLATE.trim()}
+                  className={quietButtonClass}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  Restaurar mensagem
+                </button>
+              }
+            />
+
+            {unsavedNotice('billing')}
 
             <div className="flex flex-wrap gap-1.5">
               {TEMPLATE_VARS.map((v) => (
                 <button
                   key={v.token}
                   type="button"
-                  onClick={() => setTemplate((prev) => `${prev}${prev.endsWith(' ') || prev.endsWith('\n') || !prev ? '' : ' '}${v.token}`)}
-                  className="px-2.5 py-1.5 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg cursor-pointer transition-colors"
+                  onClick={() => updateForm({ template: `${formValues.template}${formValues.template.endsWith(' ') || formValues.template.endsWith('\n') || !formValues.template ? '' : ' '}${v.token}` })}
+                  className="inline-flex min-h-11 items-center rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
                 >
                   + {v.label}
                 </button>
               ))}
             </div>
 
+            <label htmlFor="billing-template" className="sr-only">Mensagem padrão de cobrança</label>
             <textarea
+              id="billing-template"
               rows={8}
-              value={template}
-              onChange={(e) => setTemplate(e.target.value)}
-              className="w-full px-3.5 py-3 text-sm border border-slate-200 rounded-xl font-sans leading-relaxed focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+              value={formValues.template}
+              onChange={(e) => updateForm({ template: e.target.value })}
+              className={`${fieldClass} leading-relaxed`}
             />
 
-            <div className="pt-2">
-              <button
-                type="button"
-                onClick={handleSave}
-                disabled={saving}
-                className="w-full sm:w-auto px-6 py-3 text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 active:scale-[0.99] rounded-xl inline-flex items-center justify-center gap-2 cursor-pointer transition-all min-h-[44px]"
-              >
-                <Save className="w-4 h-4" />
-                {saving ? 'Salvando alterações...' : 'Salvar configurações'}
-              </button>
-            </div>
+            {sectionSaveBar('billing')}
           </section>}
 
-          {import.meta.env.PROD && activeSection === 'security' && (
-            <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
-              <div className="flex items-center gap-2.5 pb-3 border-b border-slate-100">
-                <KeyRound className="w-4 h-4 text-emerald-700" />
-                <div>
-                  <h2 className="text-base font-semibold text-slate-900">Segurança da conta</h2>
-                  <p className="text-xs text-slate-500 mt-0.5">Altere a senha usada para entrar no sistema.</p>
-                </div>
-              </div>
+          {activeSection === 'security' && (
+            <section
+              role="tabpanel"
+              id="settings-panel-security"
+              aria-labelledby="settings-tab-security"
+              className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4"
+            >
+              <SectionHeader icon={KeyRound} title="Segurança da conta" description="Altere a senha usada para entrar no sistema." />
               <form onSubmit={handleChangePassword} className="space-y-3.5">
-                <div>
-                  <label htmlFor="current-password" className="block text-xs font-semibold text-slate-700 mb-1">Senha atual</label>
-                  <input id="current-password" type="password" autoComplete="current-password" required value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} className="w-full px-3 py-2.5 text-sm border border-slate-200 rounded-xl" />
-                </div>
+                <SettingsField id="current-password" label="Senha atual">
+                  <input id="current-password" type="password" autoComplete="current-password" required value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} className={fieldClass} />
+                </SettingsField>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <div>
-                    <label htmlFor="new-password" className="block text-xs font-semibold text-slate-700 mb-1">Nova senha</label>
-                    <input id="new-password" type="password" autoComplete="new-password" minLength={12} required value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className="w-full px-3 py-2.5 text-sm border border-slate-200 rounded-xl" />
-                  </div>
-                  <div>
-                    <label htmlFor="confirm-password" className="block text-xs font-semibold text-slate-700 mb-1">Confirme a nova senha</label>
-                    <input id="confirm-password" type="password" autoComplete="new-password" minLength={12} required value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} className="w-full px-3 py-2.5 text-sm border border-slate-200 rounded-xl" />
-                  </div>
+                  <SettingsField id="new-password" label="Nova senha" hint="Mínimo de 12 caracteres.">
+                    <input id="new-password" type="password" autoComplete="new-password" minLength={12} required value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className={fieldClass} />
+                  </SettingsField>
+                  <SettingsField id="confirm-password" label="Confirme a nova senha">
+                    <input id="confirm-password" type="password" autoComplete="new-password" minLength={12} required value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} className={fieldClass} />
+                  </SettingsField>
                 </div>
-                {passwordFeedback && <p role="status" className={`text-xs rounded-xl px-3 py-2.5 ${passwordFeedback.type === 'success' ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-800'}`}>{passwordFeedback.text}</p>}
-                <button type="submit" disabled={changingPassword || newPassword.length < 12 || newPassword !== confirmPassword} className="min-h-[42px] px-4 py-2.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 rounded-xl cursor-pointer">
-                  {changingPassword ? 'Alterando senha…' : 'Alterar senha'}
-                </button>
+                <InlineFeedback feedback={passwordFeedback} />
+                <div className="flex justify-end">
+                  <button type="submit" disabled={changingPassword || newPassword.length < 12 || newPassword !== confirmPassword} className={primaryButtonClass}>
+                    {changingPassword ? 'Alterando senha…' : 'Alterar senha'}
+                  </button>
+                </div>
               </form>
             </section>
           )}
@@ -651,14 +856,20 @@ export function SettingsView({ settings, loyaltySettings, products, onSettingsUp
         {/* Right: Live Preview of Card Image + Message */}
         {(activeSection === 'loyalty' || activeSection === 'pix') && <div className="lg:col-span-5 space-y-5 lg:sticky lg:top-20">
           {activeSection === 'loyalty' && <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
-            <h3 className="text-sm font-semibold text-slate-900">Prévia do cartão fidelidade</h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-slate-900">Prévia do cartão fidelidade</h3>
+              {hasChangesByTab.loyalty && <DraftBadge />}
+            </div>
             {loyaltyPreviewUrl ? <img src={loyaltyPreviewUrl} alt="Prévia do cartão fidelidade" className="w-full rounded-xl border border-slate-200" /> : <div className="h-36 animate-pulse rounded-xl bg-slate-100" />}
             <p className="text-xs text-slate-500">A imagem de cada cliente acompanha o progresso das compras registradas.</p>
           </div>}
           {activeSection === 'pix' && <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-slate-900">Prévia da imagem de cobrança Pix</h3>
-              <span className="text-xs text-slate-500 font-mono tabular-nums">Exemplo R$ 24,50</span>
+              <div className="flex items-center gap-2">
+                {hasChangesByTab.pix && <DraftBadge />}
+                <span className="text-xs text-slate-500 font-mono tabular-nums">Exemplo R$ 24,50</span>
+              </div>
             </div>
 
             {previewCardUrl ? (
