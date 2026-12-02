@@ -16,6 +16,7 @@ import {
 } from '../utils/settings';
 import { generatePixBillingCardImage } from '../utils/pixCardImage';
 import { generateLoyaltyCardImage } from '../utils/loyaltyCardImage';
+import { centsToInput, parseBRLToCents } from '../utils/format';
 
 interface SettingsViewProps {
   settings: StoreSettings | null;
@@ -29,7 +30,7 @@ const DEFAULT_LOYALTY: LoyaltySettings = {
   id: 1, enabled: 0, mode: 'product', card_title: 'Cartão fidelidade',
   card_message: 'Junte pontos e ganhe recompensas!', card_color: '#047857',
   product_id: null, product_quantity: 5, reward_quantity: 1,
-  purchase_threshold: 5, reward_credits: 5, starts_at: null, updated_at: '',
+  purchase_threshold: 5, reward_credits: 5, threshold_cents: 7000, reward_label: '1 lanche', starts_at: null, updated_at: '',
 };
 
 const KEY_TYPE_OPTIONS: Array<{ value: PixKeyType; label: string; hint: string }> = [
@@ -394,6 +395,8 @@ export function SettingsView({ settings, loyaltySettings, products, onSettingsUp
           reward_quantity: loyaltyDraft.reward_quantity,
           purchase_threshold: loyaltyDraft.purchase_threshold,
           reward_credits: loyaltyDraft.reward_credits,
+          threshold_cents: loyaltyDraft.threshold_cents,
+          reward_label: loyaltyDraft.reward_label,
         });
         setLoyaltyDraft(updated);
         onLoyaltySettingsUpdated(updated);
@@ -416,9 +419,16 @@ export function SettingsView({ settings, loyaltySettings, products, onSettingsUp
 
   useEffect(() => {
     let active = true;
-    const previewProgress: LoyaltyProgress = loyaltyDraft.mode === 'product'
-      ? { mode: 'product', total_purchases: 2, total_product_units: 2, progress: Math.min(2, loyaltyDraft.product_quantity - 1), target: loyaltyDraft.product_quantity, rewards: 0, credits: 0, product_name: products.find((product) => product.id === loyaltyDraft.product_id)?.name ?? 'Produto' }
-      : { mode: 'general', total_purchases: 2, total_product_units: 0, progress: Math.min(2, loyaltyDraft.purchase_threshold - 1), target: loyaltyDraft.purchase_threshold, rewards: 0, credits: 0, product_name: '' };
+    const previewProgress: LoyaltyProgress = loyaltyDraft.mode === 'value'
+      ? {
+          mode: 'value', total_purchases: 2, total_product_units: 0,
+          total_cents: Math.round(loyaltyDraft.threshold_cents * 0.78), progress: Math.round(loyaltyDraft.threshold_cents * 0.78),
+          target: loyaltyDraft.threshold_cents, rewards: 0, redeemed: 0, available: 0, credits: 0,
+          product_name: '', reward_label: loyaltyDraft.reward_label,
+        }
+      : loyaltyDraft.mode === 'product'
+        ? { mode: 'product', total_purchases: 2, total_product_units: 2, total_cents: 0, progress: Math.min(2, loyaltyDraft.product_quantity - 1), target: loyaltyDraft.product_quantity, rewards: 0, redeemed: 0, available: 0, credits: 0, product_name: products.find((product) => product.id === loyaltyDraft.product_id)?.name ?? 'Produto', reward_label: '' }
+        : { mode: 'general', total_purchases: 2, total_product_units: 0, total_cents: 0, progress: Math.min(2, loyaltyDraft.purchase_threshold - 1), target: loyaltyDraft.purchase_threshold, rewards: 0, redeemed: 0, available: 0, credits: 0, product_name: '', reward_label: '' };
     generateLoyaltyCardImage({ config: loyaltyDraft, progress: previewProgress, customerName: 'Nome do cliente', storeName: formValues.storeName || 'Sua loja', logoDataUrl: formValues.logoDataUrl })
       .then((url) => { if (active) setLoyaltyPreviewUrl(url); })
       .catch(() => { if (active) setLoyaltyPreviewUrl(''); });
@@ -443,8 +453,10 @@ export function SettingsView({ settings, loyaltySettings, products, onSettingsUp
   };
 
   const selectedTypeHint = KEY_TYPE_OPTIONS.find((o) => o.value === formValues.pixKeyType)?.hint ?? '';
-  // Sem produto escolhido, a promoção por produto não tem como valer: o botão avisa em vez de falhar.
-  const loyaltyBlocked = Boolean(loyaltyDraft.enabled) && loyaltyDraft.mode === 'product' && !loyaltyDraft.product_id;
+  // Sem produto/meta válida a promoção não tem como valer: o botão avisa em vez de falhar.
+  const loyaltyBlocked = Boolean(loyaltyDraft.enabled)
+    && ((loyaltyDraft.mode === 'product' && !loyaltyDraft.product_id)
+      || (loyaltyDraft.mode === 'value' && loyaltyDraft.threshold_cents < 100));
   const changesByTab: Record<SettingsTabId, boolean> = { ...hasChangesByTab, security: false };
 
   const feedbackFor = (tab: SaveTabId): Feedback | null => (feedback?.tab === tab ? feedback.message : null);
@@ -719,6 +731,7 @@ export function SettingsView({ settings, loyaltySettings, products, onSettingsUp
                 <select id="loyalty-mode" value={loyaltyDraft.mode} onChange={(e) => updateLoyalty({ mode: e.target.value as LoyaltySettings['mode'] })} className={fieldClass}>
                   <option value="product">Por produto</option>
                   <option value="general">Por compras gerais</option>
+                  <option value="value">Por valor (R$)</option>
                 </select>
               </SettingsField>
               <div>
@@ -753,6 +766,27 @@ export function SettingsView({ settings, loyaltySettings, products, onSettingsUp
                     <input id="loyalty-reward-quantity" type="number" min={1} max={10000} value={loyaltyDraft.reward_quantity} onChange={(e) => updateLoyalty({ reward_quantity: Number(e.target.value) })} className={fieldClass} />
                   </SettingsField>
                 </div>
+              </div>
+            ) : loyaltyDraft.mode === 'value' ? (
+              <div className="rounded-xl border border-emerald-100 bg-emerald-50/60 p-4 space-y-3">
+                <p className="text-xs font-semibold text-emerald-950">O valor das compras do cliente acumula sozinho. Ao atingir a meta, uma recompensa fica disponível para entrega no cartão dele.</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <SettingsField id="loyalty-threshold" label="A cada quanto em compras?">
+                    <input
+                      id="loyalty-threshold"
+                      inputMode="decimal"
+                      value={centsToInput(loyaltyDraft.threshold_cents)}
+                      onChange={(e) => updateLoyalty({ threshold_cents: parseBRLToCents(e.target.value) })}
+                      className={fieldClass}
+                      placeholder="70,00"
+                    />
+                  </SettingsField>
+                  <SettingsField id="loyalty-reward-label" label="Recompensa ganha">
+                    <input id="loyalty-reward-label" maxLength={40} value={loyaltyDraft.reward_label} onChange={(e) => updateLoyalty({ reward_label: e.target.value })} className={fieldClass} placeholder="Ex.: 1 lanche" />
+                  </SettingsField>
+                </div>
+                <p className="text-[11px] text-emerald-900/70">Exemplo: com R$ 70,00 de meta e R$ 55,00 acumulados, falta R$ 15,00. Compras canceladas não entram na conta.</p>
+                {loyaltyDraft.threshold_cents < 100 && <p role="alert" className="text-[11px] text-red-700">Informe uma meta de pelo menos R$ 1,00.</p>}
               </div>
             ) : (
               <div className="rounded-xl border border-emerald-100 bg-emerald-50/60 p-4 space-y-3">

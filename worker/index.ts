@@ -12,7 +12,7 @@ declare global {
 const now = () => new Date().toISOString();
 const json = (value: unknown, status = 200) => Response.json(value, { status, headers: { 'Cache-Control': 'private, no-store' } });
 const err = (message: string, status = 400) => json({ error: message }, status);
-const STORE_TABLES = ['products','price_history','employees','sales','sale_items','payments','stock_movements','period_closures','store_settings','loyalty_settings','auth_credentials','reservation_offers','orders','order_items'];
+const STORE_TABLES = ['products','price_history','employees','sales','sale_items','payments','stock_movements','period_closures','store_settings','loyalty_settings','loyalty_redemptions','auth_credentials','reservation_offers','orders','order_items'];
 const RESERVATION_TABLES = ['reservation_offers','orders','order_items'];
 
 const CACHE_TTL_MS = 15_000;
@@ -60,6 +60,45 @@ async function ensureCostSchema(rootDb: D1Database, storeId: number) {
     if (schema?.sql && !schema.sql.includes(column)) await rootDb.prepare(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`).run();
   }
 }
+const LOYALTY_SETTINGS_COLUMNS = 'id, enabled, mode, card_title, card_message, card_color, product_id, product_quantity, reward_quantity, purchase_threshold, reward_credits, starts_at, updated_at';
+
+/** Esquema sem CHECK no modo: permite product/general/value sem reconstruir a tabela de novo. */
+function loyaltySettingsTableSql(table: string, productsTable: string) {
+  return `CREATE TABLE ${table} (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    enabled INTEGER NOT NULL DEFAULT 0,
+    mode TEXT NOT NULL DEFAULT 'product',
+    card_title TEXT NOT NULL DEFAULT 'Cartão fidelidade',
+    card_message TEXT NOT NULL DEFAULT 'Junte pontos e ganhe recompensas!',
+    card_color TEXT NOT NULL DEFAULT '#047857',
+    product_id INTEGER REFERENCES ${productsTable}(id) ON DELETE SET NULL,
+    product_quantity INTEGER NOT NULL DEFAULT 5 CHECK (product_quantity > 0),
+    reward_quantity INTEGER NOT NULL DEFAULT 1 CHECK (reward_quantity > 0),
+    purchase_threshold INTEGER NOT NULL DEFAULT 5 CHECK (purchase_threshold > 0),
+    reward_credits INTEGER NOT NULL DEFAULT 5 CHECK (reward_credits > 0),
+    threshold_cents INTEGER NOT NULL DEFAULT 7000,
+    reward_label TEXT NOT NULL DEFAULT '1 lanche',
+    starts_at TEXT,
+    updated_at TEXT NOT NULL
+  )`;
+}
+
+async function ensureLoyaltySchema(rootDb: D1Database, storeId: number) {
+  const table = `loyalty_settings__${storeId}`;
+  const schema = await first<{sql:string|null}>(rootDb, "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", table);
+  if (!schema?.sql) return;
+  if (!schema.sql.includes('threshold_cents')) {
+    const staging = `loyalty_settings_v2__${storeId}`;
+    await run(rootDb, `DROP TABLE IF EXISTS ${staging}`);
+    await run(rootDb, loyaltySettingsTableSql(staging, `products__${storeId}`));
+    await run(rootDb, `INSERT INTO ${staging} (${LOYALTY_SETTINGS_COLUMNS}) SELECT ${LOYALTY_SETTINGS_COLUMNS} FROM ${table}`);
+    await run(rootDb, `DROP TABLE ${table}`);
+    await run(rootDb, `ALTER TABLE ${staging} RENAME TO ${table}`);
+  }
+  if (!await first(rootDb, "SELECT name FROM sqlite_master WHERE type='table' AND name=?", `loyalty_redemptions__${storeId}`)) await cloneStoreTable(rootDb, 'loyalty_redemptions', storeId);
+  await run(rootDb, `CREATE INDEX IF NOT EXISTS idx_loyalty_redemptions_employee__${storeId} ON loyalty_redemptions__${storeId}(employee_id)`);
+}
+
 async function cloneStoreTable(db: D1Database, table: string, storeId: number) {
   const schema = await first<{sql:string|null}>(db,"SELECT sql FROM sqlite_master WHERE type='table' AND name=?",table);
   if (!schema?.sql) throw new Error(`Não foi possível preparar a tabela ${table}.`);
@@ -94,6 +133,7 @@ async function ensureStoreSchema(rootDb: D1Database, store: ManagedStore) {
   await rootDb.batch(storeIndexStatements(rootDb, `__${store.id}`));
   try { await ensureCostSchema(rootDb, store.id); } catch (error) { console.error('Custo de produtos indisponível nesta loja até a migration 0012 ser aplicada.', error); return; }
   try { await ensureReservationSchema(rootDb, store.id); } catch (error) { console.error('Reservas indisponíveis nesta loja até a migration 0011 ser aplicada.', error); return; }
+  try { await ensureLoyaltySchema(rootDb, store.id); } catch (error) { console.error('Fidelidade por valor indisponível nesta loja até a migration 0013 ser aplicada.', error); return; }
   schemaReadyStores.add(store.id);
 }
 
@@ -108,6 +148,29 @@ async function readDataVersion(rootDb: D1Database, storeId: number): Promise<num
 }
 async function bumpDataVersion(rootDb: D1Database, storeId: number) {
   try { await run(rootDb, 'INSERT INTO store_data_version(store_id,version) VALUES(?,1) ON CONFLICT(store_id) DO UPDATE SET version=version+1', storeId); } catch {}
+}
+
+/** Progresso sempre derivado das vendas ativas; resgates apenas descontam as recompensas já conquistadas. */
+async function loyaltyProgress(db: D1Database, config: Row, employeeId: number): Promise<Row> {
+  const since = String(config.starts_at ?? '');
+  const purchases = await first<{total:number}>(db, "SELECT COUNT(*) total FROM sales WHERE employee_id=? AND status='active' AND created_at>=?", employeeId, since);
+  const base: Row = { total_purchases: Number(purchases?.total ?? 0), total_product_units: 0, total_cents: 0, redeemed: 0, available: 0, reward_label: '' };
+  if (config.mode === 'value') {
+    const amount = await first<{total:number}>(db, "SELECT COALESCE(SUM(total_cents),0) total FROM sales WHERE employee_id=? AND status='active' AND created_at>=?", employeeId, since);
+    const redeemed = await first<{total:number}>(db, 'SELECT COUNT(*) total FROM loyalty_redemptions WHERE employee_id=?', employeeId);
+    const threshold = Number(config.threshold_cents ?? 7000);
+    const earned = Math.floor(Number(amount?.total ?? 0) / threshold);
+    const redeemedCount = Number(redeemed?.total ?? 0);
+    return { ...base, mode: 'value', total_cents: Number(amount?.total ?? 0), progress: Number(amount?.total ?? 0) % threshold, target: threshold, rewards: earned, redeemed: redeemedCount, available: Math.max(0, earned - redeemedCount), credits: 0, reward_label: String(config.reward_label ?? '1 lanche') };
+  }
+  if (config.mode === 'general') {
+    const total = Number(purchases?.total ?? 0), target = Number(config.purchase_threshold);
+    return { ...base, mode: 'general', progress: total % target, target, rewards: 0, credits: Math.floor(total / target) * Number(config.reward_credits), product_name: '' };
+  }
+  const units = await first<{total:number}>(db, "SELECT COALESCE(SUM(si.quantity),0) total FROM sale_items si JOIN sales s ON s.id=si.sale_id WHERE s.employee_id=? AND s.status='active' AND si.product_id=? AND s.created_at>=?", employeeId, Number(config.product_id ?? 0), since);
+  const total = Number(units?.total ?? 0), target = Number(config.product_quantity);
+  const product = config.product_id ? await first<{name:string}>(db, 'SELECT name FROM products WHERE id=?', Number(config.product_id)) : null;
+  return { ...base, mode: 'product', total_product_units: total, progress: total % target, target, rewards: Math.floor(total / target) * Number(config.reward_quantity), credits: 0, product_name: product?.name ?? 'Produto' };
 }
 
 /** Tudo que o app precisa para abrir, em uma chamada e uma ida ao D1. Responde só `unchanged` se a versão bater. */
@@ -533,7 +596,7 @@ async function routeApi(req: Request, env: Env, store: ManagedStore, rootDb: D1D
     }
     if (path === '/api/loyalty/settings' && method === 'GET') return json(await first(db, 'SELECT * FROM loyalty_settings WHERE id=1'));
     if (path === '/api/loyalty/settings' && method === 'PUT') {
-      const d = await body(req), mode = d.mode === 'general' ? 'general' : 'product', enabled = d.enabled ? 1 : 0;
+      const d = await body(req), mode = d.mode === 'general' ? 'general' : d.mode === 'value' ? 'value' : 'product', enabled = d.enabled ? 1 : 0;
       const previous = await first<{enabled:number;starts_at:string|null}>(db, 'SELECT enabled,starts_at FROM loyalty_settings WHERE id=1');
       const stamp = now();
       const productId = Number(d.product_id) || null;
@@ -541,12 +604,14 @@ async function routeApi(req: Request, env: Env, store: ManagedStore, rootDb: D1D
       const rewardQuantity = Math.max(1, Math.min(10000, Math.round(Number(d.reward_quantity) || 1)));
       const purchaseThreshold = Math.max(1, Math.min(10000, Math.round(Number(d.purchase_threshold) || 1)));
       const rewardCredits = Math.max(1, Math.min(10000, Math.round(Number(d.reward_credits) || 1)));
+      const thresholdCents = Math.max(100, Math.min(10000000, Math.round(Number(d.threshold_cents) || 7000)));
+      const rewardLabel = String(d.reward_label ?? '').trim().slice(0, 40) || '1 lanche';
       const cardColor = /^#[0-9a-fA-F]{6}$/.test(String(d.card_color ?? '')) ? String(d.card_color) : '#047857';
       const cardTitle = String(d.card_title ?? '').trim().slice(0, 48) || 'Cartão fidelidade';
       const cardMessage = String(d.card_message ?? '').trim().slice(0, 120) || 'Junte pontos e ganhe recompensas!';
       if (enabled && mode === 'product' && (!productId || !await first(db, 'SELECT id FROM products WHERE id=?', productId))) return err('Selecione o produto da promoção de fidelidade.');
       const startsAt = enabled && (!previous?.enabled || !previous.starts_at) ? stamp : previous?.starts_at ?? null;
-      await run(db, 'UPDATE loyalty_settings SET enabled=?,mode=?,card_title=?,card_message=?,card_color=?,product_id=?,product_quantity=?,reward_quantity=?,purchase_threshold=?,reward_credits=?,starts_at=?,updated_at=? WHERE id=1', enabled, mode, cardTitle, cardMessage, cardColor, productId, productQuantity, rewardQuantity, purchaseThreshold, rewardCredits, startsAt, stamp);
+      await run(db, 'UPDATE loyalty_settings SET enabled=?,mode=?,card_title=?,card_message=?,card_color=?,product_id=?,product_quantity=?,reward_quantity=?,purchase_threshold=?,reward_credits=?,threshold_cents=?,reward_label=?,starts_at=?,updated_at=? WHERE id=1', enabled, mode, cardTitle, cardMessage, cardColor, productId, productQuantity, rewardQuantity, purchaseThreshold, rewardCredits, thresholdCents, rewardLabel, startsAt, stamp);
       return json(await first(db, 'SELECT * FROM loyalty_settings WHERE id=1'));
     }
     const loyaltyCardMatch = path.match(/^\/api\/loyalty\/cards\/(\d+)$/);
@@ -554,15 +619,34 @@ async function routeApi(req: Request, env: Env, store: ManagedStore, rootDb: D1D
       const employeeId = Number(loyaltyCardMatch[1]), config = await first<Row>(db, 'SELECT * FROM loyalty_settings WHERE id=1');
       if (!config) return err('Configuração de fidelidade não encontrada.', 404);
       if (!await first(db, 'SELECT id FROM employees WHERE id=?', employeeId)) return err('Cliente não encontrado.', 404);
-      const purchases = await first<{total:number}>(db, "SELECT COUNT(*) total FROM sales WHERE employee_id=? AND status='active' AND created_at>=?", employeeId, String(config.starts_at??''));
-      if (config.mode === 'general') {
-        const total = Number(purchases?.total ?? 0), target = Number(config.purchase_threshold);
-        return json({ mode:'general', total_purchases:total, total_product_units:0, progress:total%target, target, rewards:0, credits:Math.floor(total/target)*Number(config.reward_credits), product_name:'' });
+      return json(await loyaltyProgress(db, config, employeeId));
+    }
+    if (path === '/api/loyalty/redeem' && method === 'POST') {
+      const d = await body(req);
+      const config = await first<Row>(db, 'SELECT * FROM loyalty_settings WHERE id=1');
+      if (!config?.enabled || config.mode !== 'value') return err('A fidelidade por valor não está ativa.', 409);
+      const employeeId = Number(d.employee_id);
+      if (!await first(db, 'SELECT id FROM employees WHERE id=?', employeeId)) return err('Cliente não encontrado.', 404);
+      const progress = await loyaltyProgress(db, config, employeeId);
+      if (Number(progress.available) <= 0) return err('Ainda não há recompensa disponível para este cliente.', 409);
+      const productId = d.product_id ? Number(d.product_id) : null;
+      const product = productId ? await first<Row>(db, 'SELECT id,name,stock FROM products WHERE id=?', productId) : null;
+      if (productId && !product) return err('Produto não encontrado.', 404);
+      if (product && Number(product.stock) < 1) return err(`Estoque insuficiente para "${product.name}".`, 409);
+      const stamp = now();
+      const createdBy = String(d.created_by ?? 'Administrador').trim().slice(0, 80) || 'Administrador';
+      const statements: D1PreparedStatement[] = [
+        db.prepare('INSERT INTO loyalty_redemptions(employee_id,product_id,redeemed_at,created_by,note) VALUES(?,?,?,?,?)')
+          .bind(employeeId, productId, stamp, createdBy, String(d.note ?? '').trim().slice(0, 160)),
+      ];
+      if (product) {
+        const before = Number(product.stock), after = before - 1;
+        statements.push(db.prepare('UPDATE products SET stock=?,updated_at=? WHERE id=?').bind(after, stamp, productId),
+          db.prepare(`INSERT INTO stock_movements(product_id,type,quantity_delta,stock_before,stock_after,reason,created_by,created_at) VALUES(?,?,?,?,?,?,?,?)`)
+            .bind(productId, 'sale', -1, before, after, `Resgate de fidelidade (${String(config.reward_label ?? '1 lanche')})`, createdBy, stamp));
       }
-      const units = await first<{total:number}>(db, "SELECT COALESCE(SUM(si.quantity),0) total FROM sale_items si JOIN sales s ON s.id=si.sale_id WHERE s.employee_id=? AND s.status='active' AND si.product_id=? AND s.created_at>=?", employeeId, Number(config.product_id??0), String(config.starts_at??''));
-      const total = Number(units?.total ?? 0), target = Number(config.product_quantity);
-      const product = config.product_id ? await first<{name:string}>(db, 'SELECT name FROM products WHERE id=?', Number(config.product_id)) : null;
-      return json({ mode:'product', total_purchases:Number(purchases?.total??0), total_product_units:total, progress:total%target, target, rewards:Math.floor(total/target)*Number(config.reward_quantity), credits:0, product_name:product?.name??'Produto' });
+      await batch(db, statements);
+      return json(await loyaltyProgress(db, config, employeeId));
     }
     if (path === '/api/products' && method === 'GET') return json(await all(db, 'SELECT * FROM products ORDER BY category,name'));
     if (path === '/api/products' && method === 'POST') {

@@ -22,7 +22,7 @@ export interface StoreSettings {
 export interface LoyaltySettings {
   id: number;
   enabled: number;
-  mode: 'product' | 'general';
+  mode: 'product' | 'general' | 'value';
   card_title: string;
   card_message: string;
   card_color: string;
@@ -31,19 +31,30 @@ export interface LoyaltySettings {
   reward_quantity: number;
   purchase_threshold: number;
   reward_credits: number;
+  /** Meta em centavos do modo "por valor" (R$ 70,00 = 7000). */
+  threshold_cents: number;
+  reward_label: string;
   starts_at: string | null;
   updated_at: string;
 }
 
 export interface LoyaltyProgress {
-  mode: 'product' | 'general';
+  mode: 'product' | 'general' | 'value';
   total_purchases: number;
   total_product_units: number;
+  /** Valor já somado no ciclo atual, em centavos (modo "por valor"). */
+  total_cents: number;
   progress: number;
   target: number;
+  /** Recompensas já conquistadas; no modo "por valor", equivale a lanches ganhos. */
   rewards: number;
+  /** Entregas já registradas no sistema. */
+  redeemed: number;
+  /** Recompensas conquistadas e ainda não entregues. */
+  available: number;
   credits: number;
   product_name: string;
+  reward_label: string;
 }
 
 export interface Product {

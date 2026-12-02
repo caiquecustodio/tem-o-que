@@ -182,6 +182,8 @@ const LOYALTY_FIELDS: ReadonlyArray<keyof LoyaltySettings> = [
   'reward_quantity',
   'purchase_threshold',
   'reward_credits',
+  'threshold_cents',
+  'reward_label',
 ];
 
 export function hasUnsavedLoyaltyChanges(previous: LoyaltySettings | null, draft: LoyaltySettings): boolean {

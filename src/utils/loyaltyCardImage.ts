@@ -1,4 +1,5 @@
 import type { LoyaltyProgress, LoyaltySettings } from '../types';
+import { formatBRL } from './format';
 
 interface LoyaltyCardImageParams {
   config: LoyaltySettings;
@@ -86,22 +87,39 @@ export async function generateLoyaltyCardImage({ config, progress, customerName,
     }
   }
 
-  const progressLine = progress.mode === 'product'
-    ? `${progress.progress} de ${progress.target} ${progress.product_name}`
-    : `${progress.progress} de ${progress.target} compras`;
+  const isValue = progress.mode === 'value';
+  const progressLine = isValue
+    ? `Acumulado: ${formatBRL(progress.total_cents)} / ${formatBRL(progress.target)}`
+    : progress.mode === 'product'
+      ? `${progress.progress} de ${progress.target} ${progress.product_name}`
+      : `${progress.progress} de ${progress.target} compras`;
   ctx.fillStyle = '#fff';
   ctx.font = '700 25px Arial, sans-serif';
   ctx.fillText(progressLine.slice(0, 55), 54, 382);
   ctx.font = '600 23px Arial, sans-serif';
   ctx.fillStyle = '#fde68a';
-  ctx.fillText(progress.mode === 'product' ? `Recompensas: ${progress.rewards * config.reward_quantity} unidade(s)` : `Créditos conquistados: ${progress.credits}`, 54, 430);
+  ctx.fillText(
+    isValue
+      ? `Falta ${formatBRL(Math.max(0, progress.target - progress.progress))} para ganhar ${progress.reward_label}`
+      : progress.mode === 'product'
+        ? `Recompensas: ${progress.rewards * config.reward_quantity} unidade(s)`
+        : `Créditos conquistados: ${progress.credits}`,
+    54, 430,
+  );
 
+  let messageY = 492;
+  if (isValue) {
+    ctx.font = '600 20px Arial, sans-serif';
+    ctx.fillStyle = 'rgba(255,255,255,.9)';
+    ctx.fillText(`Entregues: ${progress.redeemed} · Disponíveis: ${progress.available}`, 54, 466);
+    messageY = 500;
+  }
   ctx.fillStyle = 'rgba(255,255,255,.8)';
   ctx.font = '500 19px Arial, sans-serif';
-  ctx.fillText(config.card_message.slice(0, 76), 54, 492);
+  ctx.fillText(config.card_message.slice(0, 76), 54, messageY);
   ctx.font = '500 16px Arial, sans-serif';
   ctx.fillStyle = 'rgba(255,255,255,.64)';
-  ctx.fillText('Apresente este cartão nas próximas compras', 54, 530);
+  ctx.fillText('Apresente este cartão nas próximas compras', 54, isValue ? 536 : 530);
 
   return canvas.toDataURL('image/png');
 }

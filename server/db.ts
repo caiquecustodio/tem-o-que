@@ -146,7 +146,7 @@ export function initDatabase() {
     CREATE TABLE IF NOT EXISTS loyalty_settings (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       enabled INTEGER NOT NULL DEFAULT 0,
-      mode TEXT NOT NULL DEFAULT 'product' CHECK (mode IN ('product', 'general')),
+      mode TEXT NOT NULL DEFAULT 'product',
       card_title TEXT NOT NULL DEFAULT 'Cartão fidelidade',
       card_message TEXT NOT NULL DEFAULT 'Junte pontos e ganhe recompensas!',
       card_color TEXT NOT NULL DEFAULT '#047857',
@@ -155,11 +155,24 @@ export function initDatabase() {
       reward_quantity INTEGER NOT NULL DEFAULT 1 CHECK (reward_quantity > 0),
       purchase_threshold INTEGER NOT NULL DEFAULT 5 CHECK (purchase_threshold > 0),
       reward_credits INTEGER NOT NULL DEFAULT 5 CHECK (reward_credits > 0),
+      threshold_cents INTEGER NOT NULL DEFAULT 7000,
+      reward_label TEXT NOT NULL DEFAULT '1 lanche',
       starts_at TEXT,
       updated_at TEXT NOT NULL
     );
 
     INSERT OR IGNORE INTO loyalty_settings (id, updated_at) VALUES (1, datetime('now'));
+
+    CREATE TABLE IF NOT EXISTS loyalty_redemptions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+      product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+      redeemed_at TEXT NOT NULL,
+      created_by TEXT NOT NULL DEFAULT 'Administrador',
+      note TEXT NOT NULL DEFAULT ''
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_loyalty_redemptions_employee ON loyalty_redemptions(employee_id);
 
     CREATE INDEX IF NOT EXISTS idx_sales_employee ON sales(employee_id);
     CREATE INDEX IF NOT EXISTS idx_sales_created ON sales(created_at);
@@ -176,6 +189,39 @@ export function initDatabase() {
   const storeSettingColumns = new Set((db.prepare('PRAGMA table_info(store_settings)').all() as Array<{ name: string }>).map((column) => column.name));
   if (!storeSettingColumns.has('brand_primary_color')) db.exec("ALTER TABLE store_settings ADD COLUMN brand_primary_color TEXT NOT NULL DEFAULT '#047857'");
   if (!storeSettingColumns.has('brand_secondary_color')) db.exec("ALTER TABLE store_settings ADD COLUMN brand_secondary_color TEXT NOT NULL DEFAULT '#f59e0b'");
+
+  // Banco antigo ainda tem o CHECK que só aceita product/general: recria a tabela mantendo os dados.
+  const loyaltyColumns = new Set((db.prepare('PRAGMA table_info(loyalty_settings)').all() as Array<{ name: string }>).map((column) => column.name));
+  if (!loyaltyColumns.has('threshold_cents')) {
+    db.exec(`
+      CREATE TABLE loyalty_settings_v2 (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        enabled INTEGER NOT NULL DEFAULT 0,
+        mode TEXT NOT NULL DEFAULT 'product',
+        card_title TEXT NOT NULL DEFAULT 'Cartão fidelidade',
+        card_message TEXT NOT NULL DEFAULT 'Junte pontos e ganhe recompensas!',
+        card_color TEXT NOT NULL DEFAULT '#047857',
+        product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+        product_quantity INTEGER NOT NULL DEFAULT 5 CHECK (product_quantity > 0),
+        reward_quantity INTEGER NOT NULL DEFAULT 1 CHECK (reward_quantity > 0),
+        purchase_threshold INTEGER NOT NULL DEFAULT 5 CHECK (purchase_threshold > 0),
+        reward_credits INTEGER NOT NULL DEFAULT 5 CHECK (reward_credits > 0),
+        threshold_cents INTEGER NOT NULL DEFAULT 7000,
+        reward_label TEXT NOT NULL DEFAULT '1 lanche',
+        starts_at TEXT,
+        updated_at TEXT NOT NULL
+      );
+      INSERT INTO loyalty_settings_v2 (
+        id, enabled, mode, card_title, card_message, card_color, product_id,
+        product_quantity, reward_quantity, purchase_threshold, reward_credits, starts_at, updated_at
+      )
+      SELECT id, enabled, mode, card_title, card_message, card_color, product_id,
+             product_quantity, reward_quantity, purchase_threshold, reward_credits, starts_at, updated_at
+      FROM loyalty_settings;
+      DROP TABLE loyalty_settings;
+      ALTER TABLE loyalty_settings_v2 RENAME TO loyalty_settings;
+    `);
+  }
 
   const settingsRow = db.prepare('SELECT COUNT(*) as count FROM store_settings WHERE id = 1').get() as { count: number };
   if (settingsRow.count === 0) {

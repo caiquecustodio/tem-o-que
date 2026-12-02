@@ -177,9 +177,11 @@ export const api = {
 
   getSettings: () => request<StoreSettings>('/api/settings'),
   getLoyaltySettings: () => request<LoyaltySettings>('/api/loyalty/settings'),
-  updateLoyaltySettings: (payload: Pick<LoyaltySettings, 'enabled' | 'mode' | 'card_title' | 'card_message' | 'card_color' | 'product_id' | 'product_quantity' | 'reward_quantity' | 'purchase_threshold' | 'reward_credits'>) =>
+  updateLoyaltySettings: (payload: Pick<LoyaltySettings, 'enabled' | 'mode' | 'card_title' | 'card_message' | 'card_color' | 'product_id' | 'product_quantity' | 'reward_quantity' | 'purchase_threshold' | 'reward_credits' | 'threshold_cents' | 'reward_label'>) =>
     request<LoyaltySettings>('/api/loyalty/settings', { method: 'PUT', body: JSON.stringify(payload) }),
   getLoyaltyProgress: (employeeId: number) => request<LoyaltyProgress>(`/api/loyalty/cards/${employeeId}`),
+  redeemLoyaltyReward: (employeeId: number, payload: { product_id?: number | null; note?: string }) =>
+    request<LoyaltyProgress>('/api/loyalty/redeem', { method: 'POST', body: JSON.stringify({ employee_id: employeeId, ...payload }) }),
   updateSettings: (payload: {
     store_name: string;
     logo_data_url: string;

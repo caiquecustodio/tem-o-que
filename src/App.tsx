@@ -442,6 +442,7 @@ export default function App() {
               {storeType !== 'lite' && activeTab === 'accounts' && (
                 <AccountsView
                   employees={employees}
+                  products={products}
                   settings={storeSettings}
                   loyaltySettings={loyaltySettings}
                   initialEmployeeId={focusedAccountId}

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Download, Gift, LoaderCircle } from 'lucide-react';
-import type { LoyaltyProgress, LoyaltySettings } from '../types';
+import type { LoyaltyProgress, LoyaltySettings, Product } from '../types';
 import { generateLoyaltyCardImage } from '../utils/loyaltyCardImage';
 
 interface LoyaltyCardPanelProps {
@@ -9,10 +9,18 @@ interface LoyaltyCardPanelProps {
   customerName: string;
   storeName: string;
   logoDataUrl?: string;
+  products?: Product[];
+  onRedeem?: (payload: { product_id?: number | null; note: string }) => Promise<void>;
 }
 
-export function LoyaltyCardPanel({ config, progress, customerName, storeName, logoDataUrl }: LoyaltyCardPanelProps) {
+export function LoyaltyCardPanel({ config, progress, customerName, storeName, logoDataUrl, products = [], onRedeem }: LoyaltyCardPanelProps) {
   const [image, setImage] = useState('');
+  const [showRedeem, setShowRedeem] = useState(false);
+  const [productId, setProductId] = useState('');
+  const [note, setNote] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
   useEffect(() => {
     let current = true;
     generateLoyaltyCardImage({ config, progress, customerName, storeName, logoDataUrl })
@@ -29,6 +37,24 @@ export function LoyaltyCardPanel({ config, progress, customerName, storeName, lo
     link.click();
   };
 
+  const confirmRedeem = async () => {
+    if (!onRedeem) return;
+    setSubmitting(true);
+    setError('');
+    try {
+      await onRedeem({ product_id: productId ? Number(productId) : null, note });
+      setProductId('');
+      setNote('');
+      setShowRedeem(false);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const isValue = config.mode === 'value' && progress.mode === 'value';
+
   return (
     <section className="border-b border-slate-200 p-4 sm:p-6 space-y-3">
       <div className="flex items-center justify-between gap-3">
@@ -42,6 +68,58 @@ export function LoyaltyCardPanel({ config, progress, customerName, storeName, lo
         </button>
       </div>
       {image ? <img src={image} alt={`Cartão fidelidade de ${customerName}`} className="w-full max-w-2xl rounded-2xl shadow-sm" /> : <div className="h-36 max-w-2xl animate-pulse rounded-2xl bg-slate-100" />}
+
+      {isValue && onRedeem && (
+        <div className="max-w-2xl rounded-xl border border-emerald-100 bg-emerald-50/60 p-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-emerald-950">
+              <span className="font-semibold">{progress.available}</span> {progress.available === 1 ? 'recompensa disponível' : 'recompensas disponíveis'} para entrega
+            </p>
+            <button
+              type="button"
+              onClick={() => { setShowRedeem((open) => !open); setError(''); }}
+              disabled={progress.available <= 0 || submitting}
+              className="min-h-9 rounded-lg border border-emerald-700 px-3 text-xs font-semibold text-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {showRedeem ? 'Cancelar' : 'Registrar entrega'}
+            </button>
+          </div>
+          {showRedeem && (
+            <div className="space-y-2">
+              <label htmlFor="loyalty-redeem-product" className="block text-[11px] font-semibold text-emerald-950">
+                Produto entregue (opcional — ao escolher, baixa o estoque em 1)
+              </label>
+              <select
+                id="loyalty-redeem-product"
+                value={productId}
+                onChange={(e) => setProductId(e.target.value)}
+                className="min-h-10 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-800"
+              >
+                <option value="">Não informar produto</option>
+                {products.map((product) => <option key={product.id} value={product.id}>{product.name}</option>)}
+              </select>
+              <label htmlFor="loyalty-redeem-note" className="block text-[11px] font-semibold text-emerald-950">Observação (opcional)</label>
+              <input
+                id="loyalty-redeem-note"
+                maxLength={160}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="Ex.: lanche entregue no balcão"
+                className="min-h-10 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-800"
+              />
+              {error && <p role="alert" className="text-[11px] text-red-700">{error}</p>}
+              <button
+                type="button"
+                onClick={confirmRedeem}
+                disabled={submitting}
+                className="min-h-10 rounded-lg bg-emerald-700 px-3 text-xs font-semibold text-white disabled:opacity-50"
+              >
+                {submitting ? 'Registrando…' : 'Confirmar entrega'}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 }

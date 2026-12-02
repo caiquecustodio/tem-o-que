@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, CreditCard, Printer, QrCode, Search, UserPlus, X } from 'lucide-react';
-import type { Employee, EmployeeStatement, LoyaltyProgress, LoyaltySettings, StoreSettings } from '../types';
+import type { Employee, EmployeeStatement, LoyaltyProgress, LoyaltySettings, Product, StoreSettings } from '../types';
 import { api } from '../api/client';
 import { outbox, useOutbox } from '../api/outbox';
 import type { OutboxOp } from '../api/outbox';
@@ -10,6 +10,7 @@ import { LoyaltyCardPanel } from './LoyaltyCardPanel';
 
 interface AccountsViewProps {
   employees: Employee[];
+  products: Product[];
   settings: StoreSettings;
   loyaltySettings: LoyaltySettings | null;
   initialEmployeeId?: number | null;
@@ -38,6 +39,7 @@ function withQueuedPayments(data: EmployeeStatement, ops: OutboxOp[]): EmployeeS
 
 export function AccountsView({
   employees,
+  products,
   settings,
   loyaltySettings,
   initialEmployeeId,
@@ -113,6 +115,13 @@ export function AccountsView({
     api.getLoyaltyProgress(selectedId).then((progress) => { if (active) setLoyaltyProgress(progress); }).catch(() => { if (active) setLoyaltyProgress(null); });
     return () => { active = false; };
   }, [selectedId, employees, loyaltySettings]);
+
+  const handleRedeemLoyalty = async (payload: { product_id?: number | null; note: string }) => {
+    if (!selectedId) return;
+    await api.redeemLoyaltyReward(selectedId, payload);
+    setLoyaltyProgress(await api.getLoyaltyProgress(selectedId));
+    await onDataChanged();
+  };
 
   // Handle quick-pay shortcut triggered from Dashboard
   useEffect(() => {
@@ -397,6 +406,8 @@ export function AccountsView({
                 customerName={statement.employee.name}
                 storeName={settings.store_name}
                 logoDataUrl={settings.logo_data_url}
+                products={products}
+                onRedeem={handleRedeemLoyalty}
               />
             )}
 

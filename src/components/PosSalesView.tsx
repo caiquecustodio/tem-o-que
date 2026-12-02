@@ -174,6 +174,14 @@ export function PosSalesView({ products, employees, sales, loyaltySettings, stor
     }
   };
 
+  const handleRedeemLoyalty = async (payload: { product_id?: number | null; note: string }) => {
+    if (!selectedEmployee) return;
+    const employeeId = selectedEmployee.id;
+    await api.redeemLoyaltyReward(employeeId, payload);
+    setLoyaltyAfterSale(await api.getLoyaltyProgress(employeeId));
+    await onDataChanged();
+  };
+
   const handleConfirmCancel = async () => {
     if (!cancelTarget) return;
     if (!cancelReason.trim()) {
@@ -445,6 +453,8 @@ export function PosSalesView({ products, employees, sales, loyaltySettings, stor
           customerName={selectedEmployee.name}
           storeName={storeSettings.store_name}
           logoDataUrl={storeSettings.logo_data_url}
+          products={products}
+          onRedeem={handleRedeemLoyalty}
         />
       )}
 
