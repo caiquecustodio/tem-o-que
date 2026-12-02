@@ -429,11 +429,11 @@ export function SettingsView({ settings, loyaltySettings, products, onSettingsUp
       : loyaltyDraft.mode === 'product'
         ? { mode: 'product', total_purchases: 2, total_product_units: 2, total_cents: 0, progress: Math.min(2, loyaltyDraft.product_quantity - 1), target: loyaltyDraft.product_quantity, rewards: 0, redeemed: 0, available: 0, credits: 0, product_name: products.find((product) => product.id === loyaltyDraft.product_id)?.name ?? 'Produto', reward_label: '' }
         : { mode: 'general', total_purchases: 2, total_product_units: 0, total_cents: 0, progress: Math.min(2, loyaltyDraft.purchase_threshold - 1), target: loyaltyDraft.purchase_threshold, rewards: 0, redeemed: 0, available: 0, credits: 0, product_name: '', reward_label: '' };
-    generateLoyaltyCardImage({ config: loyaltyDraft, progress: previewProgress, customerName: 'Nome do cliente', storeName: formValues.storeName || 'Sua loja', logoDataUrl: formValues.logoDataUrl })
+    generateLoyaltyCardImage({ config: loyaltyDraft, progress: previewProgress, customerName: 'Nome do cliente', storeName: formValues.storeName || 'Sua loja', logoDataUrl: formValues.logoDataUrl, pixKey: formValues.pixKey, pixKeyType: formValues.pixKeyType })
       .then((url) => { if (active) setLoyaltyPreviewUrl(url); })
       .catch(() => { if (active) setLoyaltyPreviewUrl(''); });
     return () => { active = false; };
-  }, [loyaltyDraft, products, formValues.storeName, formValues.logoDataUrl]);
+  }, [loyaltyDraft, products, formValues.storeName, formValues.logoDataUrl, formValues.pixKey, formValues.pixKeyType]);
 
   const handleChangePassword = async (event: FormEvent) => {
     event.preventDefault();
@@ -894,7 +894,7 @@ export function SettingsView({ settings, loyaltySettings, products, onSettingsUp
               <h3 className="text-sm font-semibold text-slate-900">Prévia do cartão fidelidade</h3>
               {hasChangesByTab.loyalty && <DraftBadge />}
             </div>
-            {loyaltyPreviewUrl ? <img src={loyaltyPreviewUrl} alt="Prévia do cartão fidelidade" className="w-full rounded-xl border border-slate-200" /> : <div className="h-36 animate-pulse rounded-xl bg-slate-100" />}
+            {loyaltyPreviewUrl ? <img src={loyaltyPreviewUrl} alt="Prévia do cartão fidelidade" className="mx-auto h-auto max-h-[75vh] w-auto max-w-full rounded-xl border border-slate-200" /> : <div className="h-36 animate-pulse rounded-xl bg-slate-100" />}
             <p className="text-xs text-slate-500">A imagem de cada cliente acompanha o progresso das compras registradas.</p>
           </div>}
           {activeSection === 'pix' && <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">

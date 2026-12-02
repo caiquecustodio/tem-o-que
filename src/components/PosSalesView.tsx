@@ -453,6 +453,8 @@ export function PosSalesView({ products, employees, sales, loyaltySettings, stor
           customerName={selectedEmployee.name}
           storeName={storeSettings.store_name}
           logoDataUrl={storeSettings.logo_data_url}
+          pixKey={storeSettings.pix_key}
+          pixKeyType={storeSettings.pix_key_type}
           products={products}
           onRedeem={handleRedeemLoyalty}
         />

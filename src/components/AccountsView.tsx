@@ -406,6 +406,8 @@ export function AccountsView({
                 customerName={statement.employee.name}
                 storeName={settings.store_name}
                 logoDataUrl={settings.logo_data_url}
+                pixKey={settings.pix_key}
+                pixKeyType={settings.pix_key_type}
                 products={products}
                 onRedeem={handleRedeemLoyalty}
               />

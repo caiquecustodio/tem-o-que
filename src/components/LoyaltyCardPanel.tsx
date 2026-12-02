@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Download, Gift, LoaderCircle } from 'lucide-react';
-import type { LoyaltyProgress, LoyaltySettings, Product } from '../types';
+import type { LoyaltyProgress, LoyaltySettings, PixKeyType, Product } from '../types';
 import { generateLoyaltyCardImage } from '../utils/loyaltyCardImage';
 
 interface LoyaltyCardPanelProps {
@@ -9,11 +9,13 @@ interface LoyaltyCardPanelProps {
   customerName: string;
   storeName: string;
   logoDataUrl?: string;
+  pixKey?: string;
+  pixKeyType?: PixKeyType;
   products?: Product[];
   onRedeem?: (payload: { product_id?: number | null; note: string }) => Promise<void>;
 }
 
-export function LoyaltyCardPanel({ config, progress, customerName, storeName, logoDataUrl, products = [], onRedeem }: LoyaltyCardPanelProps) {
+export function LoyaltyCardPanel({ config, progress, customerName, storeName, logoDataUrl, pixKey, pixKeyType, products = [], onRedeem }: LoyaltyCardPanelProps) {
   const [image, setImage] = useState('');
   const [showRedeem, setShowRedeem] = useState(false);
   const [productId, setProductId] = useState('');
@@ -23,11 +25,11 @@ export function LoyaltyCardPanel({ config, progress, customerName, storeName, lo
 
   useEffect(() => {
     let current = true;
-    generateLoyaltyCardImage({ config, progress, customerName, storeName, logoDataUrl })
+    generateLoyaltyCardImage({ config, progress, customerName, storeName, logoDataUrl, pixKey, pixKeyType })
       .then((url) => { if (current) setImage(url); })
       .catch(() => { if (current) setImage(''); });
     return () => { current = false; };
-  }, [config, progress, customerName, storeName, logoDataUrl]);
+  }, [config, progress, customerName, storeName, logoDataUrl, pixKey, pixKeyType]);
 
   const download = () => {
     if (!image) return;
@@ -67,7 +69,7 @@ export function LoyaltyCardPanel({ config, progress, customerName, storeName, lo
           Baixar imagem
         </button>
       </div>
-      {image ? <img src={image} alt={`Cartão fidelidade de ${customerName}`} className="w-full max-w-2xl rounded-2xl shadow-sm" /> : <div className="h-36 max-w-2xl animate-pulse rounded-2xl bg-slate-100" />}
+      {image ? <img src={image} alt={`Cartão fidelidade de ${customerName}`} className="h-auto max-h-[75vh] w-auto max-w-full rounded-2xl shadow-sm sm:max-w-2xl" /> : <div className="h-36 max-w-2xl animate-pulse rounded-2xl bg-slate-100" />}
 
       {isValue && onRedeem && (
         <div className="max-w-2xl rounded-xl border border-emerald-100 bg-emerald-50/60 p-3 space-y-2">

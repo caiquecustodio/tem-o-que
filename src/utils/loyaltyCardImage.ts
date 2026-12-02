@@ -1,5 +1,12 @@
-import type { LoyaltyProgress, LoyaltySettings } from '../types';
+import { getStoreSlugFromPath } from '../api/client';
+import type { LoyaltyProgress, LoyaltySettings, PixKeyType } from '../types';
 import { formatBRL } from './format';
+import { drawMinhocaLoyaltyCard } from './minhocaLoyaltyCard';
+
+/** Lojas com arte própria; as demais usam o cartão genérico. */
+const BRANDED_VALUE_CARDS: Record<string, typeof drawMinhocaLoyaltyCard> = {
+  'minhoca-lanches': drawMinhocaLoyaltyCard,
+};
 
 interface LoyaltyCardImageParams {
   config: LoyaltySettings;
@@ -7,9 +14,19 @@ interface LoyaltyCardImageParams {
   customerName: string;
   storeName: string;
   logoDataUrl?: string;
+  pixKey?: string;
+  pixKeyType?: PixKeyType;
 }
 
-export async function generateLoyaltyCardImage({ config, progress, customerName, storeName, logoDataUrl }: LoyaltyCardImageParams): Promise<string> {
+export async function generateLoyaltyCardImage({ config, progress, customerName, storeName, logoDataUrl, pixKey, pixKeyType }: LoyaltyCardImageParams): Promise<string> {
+  const brandedCard = BRANDED_VALUE_CARDS[getStoreSlugFromPath()];
+  if (brandedCard && progress.mode === 'value') {
+    try {
+      return await brandedCard({ progress, customerName, pixKey, pixKeyType });
+    } catch (error) {
+      console.warn('Arte da loja indisponível; usando o cartão genérico.', error);
+    }
+  }
   const canvas = document.createElement('canvas');
   canvas.width = 960;
   canvas.height = 560;
