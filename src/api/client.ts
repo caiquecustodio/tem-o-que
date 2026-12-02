@@ -180,7 +180,7 @@ export const api = {
 
   getSettings: () => request<StoreSettings>('/api/settings'),
   getLoyaltySettings: () => request<LoyaltySettings>('/api/loyalty/settings'),
-  updateLoyaltySettings: (payload: Pick<LoyaltySettings, 'enabled' | 'mode' | 'card_title' | 'card_message' | 'card_color' | 'product_id' | 'product_quantity' | 'reward_quantity' | 'purchase_threshold' | 'reward_credits' | 'threshold_cents' | 'reward_label'>) =>
+  updateLoyaltySettings: (payload: Pick<LoyaltySettings, 'enabled' | 'card_title' | 'card_message' | 'card_color' | 'threshold_cents' | 'reward_label'>) =>
     request<LoyaltySettings>('/api/loyalty/settings', { method: 'PUT', body: JSON.stringify(payload) }),
   getLoyaltyProgress: (employeeId: number) => request<LoyaltyProgress>(`/api/loyalty/cards/${employeeId}`),
   adjustLoyaltyCredit: (employeeId: number, payload: { amount_cents: number; note: string }) =>

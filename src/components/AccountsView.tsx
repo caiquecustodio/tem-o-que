@@ -133,7 +133,7 @@ export function AccountsView({
     await onDataChanged();
   };
 
-  const loyaltyOf = (employeeId: number) => loyaltyProgressFor(loyaltySettings, loyaltyByEmployee, employeeId, products.find((p) => p.id === loyaltySettings?.product_id)?.name);
+  const loyaltyOf = (employeeId: number) => loyaltyProgressFor(loyaltySettings, loyaltyByEmployee, employeeId);
   const statementLoyalty = statement ? loyaltyOf(statement.employee.id) : null;
 
   // Handle quick-pay shortcut triggered from Dashboard

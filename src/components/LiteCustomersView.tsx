@@ -22,7 +22,6 @@ export function LiteCustomersView({ customers, products, settings, loyaltySettin
   const [saving, setSaving] = useState(false);
   const [openId, setOpenId] = useState<number | null>(null);
   const filtered = useMemo(() => customers.filter((c) => c.active && c.name.toLowerCase().includes(query.trim().toLowerCase())).sort((a, b) => a.name.localeCompare(b.name)), [customers, query]);
-  const productName = products.find((product) => product.id === loyaltySettings?.product_id)?.name;
 
   const add = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -68,7 +67,7 @@ export function LiteCustomersView({ customers, products, settings, loyaltySettin
         </label>
         <div className="divide-y divide-slate-100">
           {filtered.map((customer) => {
-            const card: LoyaltyProgress | null = loyaltyProgressFor(loyaltySettings, loyaltyProgress, customer.id, productName);
+            const card: LoyaltyProgress | null = loyaltyProgressFor(loyaltySettings, loyaltyProgress, customer.id);
             if (!card || !loyaltySettings) return <p key={customer.id} className="px-4 py-3 text-sm font-medium">{customer.name}</p>;
             const open = openId === customer.id;
             return (

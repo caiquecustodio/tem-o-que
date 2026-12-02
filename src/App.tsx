@@ -472,7 +472,7 @@ export default function App() {
               {storeType !== 'lite' && activeTab === 'reports' && <ReportsView loyaltySettings={loyaltySettings} loyaltyProgress={loyaltyProgress} onOpenEmployeeAccount={handleOpenEmployeeAccount} />}
               {storeType !== 'lite' && activeTab === 'menu' && <MenuView products={products} settings={storeSettings} />}
               {storeType !== 'lite' && activeTab === 'settings' && (
-                <SettingsView settings={storeSettings} loyaltySettings={loyaltySettings} products={products} onSettingsUpdated={setStoreSettings} onLoyaltySettingsUpdated={(updated: LoyaltySettings) => { setLoyaltySettings(updated); void refreshAll(); }} />
+                <SettingsView settings={storeSettings} loyaltySettings={loyaltySettings} onSettingsUpdated={setStoreSettings} onLoyaltySettingsUpdated={(updated: LoyaltySettings) => { setLoyaltySettings(updated); void refreshAll(); }} />
               )}
             </Suspense>
           )}

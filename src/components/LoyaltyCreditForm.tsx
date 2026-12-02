@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import type { LoyaltyProgress } from '../types';
 import { formatBRL } from '../utils/format';
-import { withAdjustedAmount } from '../utils/loyalty';
+import { addLoyaltyAmount } from '../utils/loyalty';
 
 export interface LoyaltyAdjustPayload {
   amount_cents: number;
@@ -31,7 +31,7 @@ export function LoyaltyCreditForm({ progress, onSubmit, onDone }: LoyaltyCreditF
 
   const cents = parseCents(value);
   const tooMuch = direction === -1 && cents !== null && cents > progress.total_cents;
-  const preview = cents !== null && !tooMuch ? withAdjustedAmount(progress, direction * cents) : null;
+  const preview = cents !== null && !tooMuch ? addLoyaltyAmount(progress, direction * cents) : null;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();

@@ -5,7 +5,7 @@
  * Valores de resumo são aproximações até a sincronização; estoque e saldos seguem a mesma regra do servidor.
  */
 import type { DashboardSummary, Employee, LoyaltySettings, Product, Sale } from '../types';
-import { addLoyaltyPurchase, loyaltyProgressFor, type LoyaltyProgressMap } from '../utils/loyalty';
+import { addLoyaltyAmount, loyaltyProgressFor, type LoyaltyProgressMap } from '../utils/loyalty';
 import type { OutboxOp } from './outbox';
 
 export interface ServerState {
@@ -56,9 +56,8 @@ function applySaleCreate(state: ServerState, op: OutboxOp) {
   };
   state.sales = [sale, ...state.sales];
   adjustEmployee(state, meta.employee_id, meta.total_cents, 0, stamp);
-  const productName = state.products.find((product) => product.id === state.loyalty?.product_id)?.name;
-  const card = loyaltyProgressFor(state.loyalty, state.loyaltyProgress, meta.employee_id, productName);
-  if (card) state.loyaltyProgress = { ...state.loyaltyProgress, [meta.employee_id]: addLoyaltyPurchase(state.loyalty!, card, { totalCents: meta.total_cents, items: meta.items }) };
+  const card = loyaltyProgressFor(state.loyalty, state.loyaltyProgress, meta.employee_id);
+  if (card) state.loyaltyProgress = { ...state.loyaltyProgress, [meta.employee_id]: addLoyaltyAmount(card, meta.total_cents) };
   if (state.summary) {
     state.summary = {
       ...state.summary,

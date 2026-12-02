@@ -4,7 +4,7 @@ import { formatBRL } from './format';
 import { drawMinhocaLoyaltyCard } from './minhocaLoyaltyCard';
 
 /** Lojas com arte própria; as demais usam o cartão genérico. */
-const BRANDED_VALUE_CARDS: Record<string, typeof drawMinhocaLoyaltyCard> = {
+const BRANDED_CARDS: Record<string, typeof drawMinhocaLoyaltyCard> = {
   'minhoca-lanches': drawMinhocaLoyaltyCard,
 };
 
@@ -19,8 +19,8 @@ interface LoyaltyCardImageParams {
 }
 
 export async function generateLoyaltyCardImage({ config, progress, customerName, storeName, logoDataUrl, pixKey, pixKeyType }: LoyaltyCardImageParams): Promise<string> {
-  const brandedCard = BRANDED_VALUE_CARDS[getStoreSlugFromPath()];
-  if (brandedCard && progress.mode === 'value') {
+  const brandedCard = BRANDED_CARDS[getStoreSlugFromPath()];
+  if (brandedCard) {
     try {
       return await brandedCard({ progress, customerName, pixKey, pixKeyType });
     } catch (error) {
@@ -104,39 +104,21 @@ export async function generateLoyaltyCardImage({ config, progress, customerName,
     }
   }
 
-  const isValue = progress.mode === 'value';
-  const progressLine = isValue
-    ? `Acumulado: ${formatBRL(progress.total_cents)} / ${formatBRL(progress.target)}`
-    : progress.mode === 'product'
-      ? `${progress.progress} de ${progress.target} ${progress.product_name}`
-      : `${progress.progress} de ${progress.target} compras`;
   ctx.fillStyle = '#fff';
   ctx.font = '700 25px Arial, sans-serif';
-  ctx.fillText(progressLine.slice(0, 55), 54, 382);
+  ctx.fillText(`Acumulado: ${formatBRL(progress.progress)} / ${formatBRL(progress.target)}`, 54, 382);
   ctx.font = '600 23px Arial, sans-serif';
   ctx.fillStyle = '#fde68a';
-  ctx.fillText(
-    isValue
-      ? `Falta ${formatBRL(Math.max(0, progress.target - progress.progress))} para ganhar ${progress.reward_label}`
-      : progress.mode === 'product'
-        ? `Recompensas: ${progress.rewards * config.reward_quantity} unidade(s)`
-        : `Créditos conquistados: ${progress.credits}`,
-    54, 430,
-  );
-
-  let messageY = 492;
-  if (isValue) {
-    ctx.font = '600 20px Arial, sans-serif';
-    ctx.fillStyle = 'rgba(255,255,255,.9)';
-    ctx.fillText(`Entregues: ${progress.redeemed} · Disponíveis: ${progress.available}`, 54, 466);
-    messageY = 500;
-  }
+  ctx.fillText(`Falta ${formatBRL(Math.max(0, progress.target - progress.progress))} para ganhar ${progress.reward_label}`.slice(0, 60), 54, 430);
+  ctx.font = '600 20px Arial, sans-serif';
+  ctx.fillStyle = 'rgba(255,255,255,.9)';
+  ctx.fillText(`Entregues: ${progress.redeemed} · Disponíveis: ${progress.available}`, 54, 466);
   ctx.fillStyle = 'rgba(255,255,255,.8)';
   ctx.font = '500 19px Arial, sans-serif';
-  ctx.fillText(config.card_message.slice(0, 76), 54, messageY);
+  ctx.fillText(config.card_message.slice(0, 76), 54, 500);
   ctx.font = '500 16px Arial, sans-serif';
   ctx.fillStyle = 'rgba(255,255,255,.64)';
-  ctx.fillText('Apresente este cartão nas próximas compras', 54, isValue ? 536 : 530);
+  ctx.fillText('Apresente este cartão nas próximas compras', 54, 536);
 
   return canvas.toDataURL('image/png');
 }

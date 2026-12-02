@@ -60,8 +60,6 @@ export function LoyaltyCardPanel({ config, progress, customerName, storeName, lo
     }
   };
 
-  const isValue = config.mode === 'value' && progress.mode === 'value';
-
   return (
     <section className="border-b border-slate-200 p-4 sm:p-6 space-y-3">
       <div className="flex items-center justify-between gap-3">
@@ -76,7 +74,7 @@ export function LoyaltyCardPanel({ config, progress, customerName, storeName, lo
       </div>
       {image ? <img src={image} alt={`Cartão fidelidade de ${customerName}`} className="h-auto max-h-[75vh] w-auto max-w-full rounded-2xl shadow-sm sm:max-w-2xl" /> : <div className="h-36 max-w-2xl animate-pulse rounded-2xl bg-slate-100" />}
 
-      {isValue && onAdjust && (
+      {onAdjust && (
         <div className="max-w-2xl space-y-2">
           <button type="button" aria-expanded={showCredit} onClick={() => setShowCredit((open) => !open)} className="min-h-11 rounded-lg border border-emerald-700 px-3 text-xs font-semibold text-emerald-700">
             {showCredit ? 'Cancelar' : 'Editar crédito'}
@@ -89,7 +87,7 @@ export function LoyaltyCardPanel({ config, progress, customerName, storeName, lo
         </div>
       )}
 
-      {isValue && onRedeem && (
+      {onRedeem && (
         <div className="max-w-2xl rounded-xl border border-emerald-100 bg-emerald-50/60 p-3 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-emerald-950">

@@ -20,7 +20,7 @@ import { CATEGORY_OPTIONS, formatBRL, formatDateTime, saleRef } from '../utils/f
 import { ProductImage } from './ProductImage';
 import { LoyaltyCardPanel } from './LoyaltyCardPanel';
 import { LoyaltyIndicator } from './LoyaltyIndicator';
-import { addLoyaltyPurchase, loyaltyProgressFor, type LoyaltyProgressMap } from '../utils/loyalty';
+import { addLoyaltyAmount, loyaltyProgressFor, type LoyaltyProgressMap } from '../utils/loyalty';
 
 interface PosSalesViewProps {
   products: Product[];
@@ -91,12 +91,8 @@ export function PosSalesView({ products, employees, sales, loyaltySettings, loya
   const cartTotalUnits = cartList.reduce((acc, c) => acc + c.quantity, 0);
   const cartTotalCents = cartList.reduce((acc, c) => acc + c.product.price_cents * c.quantity, 0);
 
-  const loyaltyNow = selectedEmployee
-    ? loyaltyProgressFor(loyaltySettings, loyaltyProgress, selectedEmployee.id, products.find((p) => p.id === loyaltySettings?.product_id)?.name)
-    : null;
-  const loyaltyWithCart = loyaltyNow && cartList.length > 0
-    ? addLoyaltyPurchase(loyaltySettings!, loyaltyNow, { totalCents: cartTotalCents, items: cartList.map((c) => ({ product_id: c.product.id, quantity: c.quantity })) })
-    : null;
+  const loyaltyNow = selectedEmployee ? loyaltyProgressFor(loyaltySettings, loyaltyProgress, selectedEmployee.id) : null;
+  const loyaltyWithCart = loyaltyNow && cartList.length > 0 ? addLoyaltyAmount(loyaltyNow, cartTotalCents) : null;
 
   const updateCartQty = (product: Product, delta: number) => {
     setFeedback(null);

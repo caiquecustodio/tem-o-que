@@ -173,15 +173,9 @@ export function mergeSectionFromSaved(
 
 const LOYALTY_FIELDS: ReadonlyArray<keyof LoyaltySettings> = [
   'enabled',
-  'mode',
   'card_title',
   'card_message',
   'card_color',
-  'product_id',
-  'product_quantity',
-  'reward_quantity',
-  'purchase_threshold',
-  'reward_credits',
   'threshold_cents',
   'reward_label',
 ];

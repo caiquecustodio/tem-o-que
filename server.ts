@@ -1,3 +1,5 @@
+import { buildLoyaltyProgress } from './src/utils/loyalty';
+import type { LoyaltySettings } from './src/types';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -21,72 +23,13 @@ type LoyaltyConfig = Record<string, unknown>;
 
 /** Progresso derivado das vendas ativas; nenhum saldo é escrito no cliente. */
 function getLoyaltyProgress(config: LoyaltyConfig, employeeId: number) {
-  const since = String(config.starts_at ?? '');
-  const purchases = db
-    .prepare("SELECT COUNT(*) AS total FROM sales WHERE employee_id=? AND status='active' AND created_at>=?")
-    .get(employeeId, since) as { total: number };
-  const base = {
-    total_purchases: Number(purchases.total),
-    total_product_units: 0,
-    total_cents: 0,
-    redeemed: 0,
-    available: 0,
-    reward_label: '',
-  };
-
-  if (config.mode === 'value') {
-    const amount = db
-      .prepare("SELECT COALESCE(SUM(total_cents),0) AS total FROM sales WHERE employee_id=? AND status='active' AND created_at>=?")
-      .get(employeeId, since) as { total: number };
-    const redeemed = db
-      .prepare('SELECT COUNT(*) AS total FROM loyalty_redemptions WHERE employee_id=?')
-      .get(employeeId) as { total: number };
-    const threshold = Number(config.threshold_cents ?? 7000);
-    const earned = Math.floor(Number(amount.total) / threshold);
-    return {
-      ...base,
-      mode: 'value' as const,
-      total_cents: Number(amount.total),
-      progress: Number(amount.total) % threshold,
-      target: threshold,
-      rewards: earned,
-      redeemed: Number(redeemed.total),
-      available: Math.max(0, earned - Number(redeemed.total)),
-      credits: 0,
-      reward_label: String(config.reward_label ?? '1 lanche'),
-    };
-  }
-
-  if (config.mode === 'general') {
-    const total = Number(purchases.total), target = Number(config.purchase_threshold);
-    return {
-      ...base,
-      mode: 'general' as const,
-      progress: total % target,
-      target,
-      rewards: 0,
-      credits: Math.floor(total / target) * Number(config.reward_credits),
-      product_name: '',
-    };
-  }
-
-  const units = db
-    .prepare("SELECT COALESCE(SUM(si.quantity),0) AS total FROM sale_items si JOIN sales s ON s.id=si.sale_id WHERE s.employee_id=? AND s.status='active' AND si.product_id=? AND s.created_at>=?")
-    .get(employeeId, Number(config.product_id ?? 0), since) as { total: number };
-  const total = Number(units.total), target = Number(config.product_quantity);
-  const product = config.product_id
-    ? (db.prepare('SELECT name FROM products WHERE id=?').get(Number(config.product_id)) as { name: string } | undefined)
-    : undefined;
-  return {
-    ...base,
-    mode: 'product' as const,
-    total_product_units: total,
-    progress: total % target,
-    target,
-    rewards: Math.floor(total / target) * Number(config.reward_quantity),
-    credits: 0,
-    product_name: product?.name ?? 'Produto',
-  };
+  const amount = db
+    .prepare("SELECT COALESCE(SUM(total_cents),0) AS total FROM sales WHERE employee_id=? AND status='active' AND created_at>=?")
+    .get(employeeId, String(config.starts_at ?? '')) as { total: number };
+  const redeemed = db
+    .prepare('SELECT COUNT(*) AS total FROM loyalty_redemptions WHERE employee_id=?')
+    .get(employeeId) as { total: number };
+  return buildLoyaltyProgress(config as unknown as LoyaltySettings, Number(amount.total), Number(redeemed.total));
 }
 
 function attachSaleItems(
@@ -221,24 +164,15 @@ app.put('/api/loyalty/settings', (req, res) => {
   const data = req.body ?? {};
   const previous = db.prepare('SELECT enabled, starts_at FROM loyalty_settings WHERE id=1').get() as { enabled: number; starts_at: string | null };
   const stamp = getNowIso();
-  const mode = data.mode === 'general' ? 'general' : data.mode === 'value' ? 'value' : 'product';
   const enabled = data.enabled ? 1 : 0;
-  const productId = Number(data.product_id) || null;
-  const productQuantity = Math.max(1, Math.min(10000, Math.round(Number(data.product_quantity) || 1)));
-  const rewardQuantity = Math.max(1, Math.min(10000, Math.round(Number(data.reward_quantity) || 1)));
-  const purchaseThreshold = Math.max(1, Math.min(10000, Math.round(Number(data.purchase_threshold) || 1)));
-  const rewardCredits = Math.max(1, Math.min(10000, Math.round(Number(data.reward_credits) || 1)));
   const thresholdCents = Math.max(100, Math.min(10000000, Math.round(Number(data.threshold_cents) || 7000)));
   const rewardLabel = String(data.reward_label ?? '').trim().slice(0, 40) || '1 lanche';
   const cardColor = /^#[0-9a-fA-F]{6}$/.test(String(data.card_color ?? '')) ? String(data.card_color) : '#047857';
   const cardTitle = String(data.card_title ?? '').trim().slice(0, 48) || 'Cartão fidelidade';
   const cardMessage = String(data.card_message ?? '').trim().slice(0, 120) || 'Junte pontos e ganhe recompensas!';
-  if (enabled && mode === 'product' && (!productId || !db.prepare('SELECT id FROM products WHERE id = ?').get(productId))) {
-    return res.status(400).json({ error: 'Selecione o produto da promoção de fidelidade.' });
-  }
   const startsAt = enabled && (!previous.enabled || !previous.starts_at) ? stamp : previous.starts_at;
-  db.prepare(`UPDATE loyalty_settings SET enabled=?,mode=?,card_title=?,card_message=?,card_color=?,product_id=?,product_quantity=?,reward_quantity=?,purchase_threshold=?,reward_credits=?,threshold_cents=?,reward_label=?,starts_at=?,updated_at=? WHERE id=1`)
-    .run(enabled, mode, cardTitle, cardMessage, cardColor, productId, productQuantity, rewardQuantity, purchaseThreshold, rewardCredits, thresholdCents, rewardLabel, startsAt, stamp);
+  db.prepare(`UPDATE loyalty_settings SET enabled=?,mode='value',card_title=?,card_message=?,card_color=?,threshold_cents=?,reward_label=?,starts_at=?,updated_at=? WHERE id=1`)
+    .run(enabled, cardTitle, cardMessage, cardColor, thresholdCents, rewardLabel, startsAt, stamp);
   res.json(db.prepare('SELECT * FROM loyalty_settings WHERE id=1').get());
 });
 
@@ -252,7 +186,7 @@ app.get('/api/loyalty/cards/:employeeId', (req, res) => {
 app.post('/api/loyalty/redeem', (req, res) => {
   const data = req.body ?? {};
   const config = db.prepare('SELECT * FROM loyalty_settings WHERE id=1').get() as LoyaltyConfig;
-  if (!config?.enabled || config.mode !== 'value') return res.status(409).json({ error: 'A fidelidade por valor não está ativa.' });
+  if (!config?.enabled) return res.status(409).json({ error: 'O cartão fidelidade não está ativo.' });
   const employeeId = Number(data.employee_id);
   if (!db.prepare('SELECT id FROM employees WHERE id=?').get(employeeId)) return res.status(404).json({ error: 'Cliente não encontrado.' });
   const progress = getLoyaltyProgress(config, employeeId);
