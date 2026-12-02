@@ -20,6 +20,8 @@ import type {
   StoreType,
 } from '../types';
 
+import type { LoyaltyProgressMap } from '../utils/loyalty';
+
 export interface StoreInfo { id: number; slug: string; store_name: string; username: string; store_type: StoreType; created_at: string }
 
 export function getStorePathPrefix() {
@@ -46,6 +48,7 @@ export interface BootstrapData {
   sales: Sale[];
   settings: StoreSettings | null;
   loyalty: LoyaltySettings | null;
+  loyaltyProgress: LoyaltyProgressMap | null;
 }
 export type BootstrapResponse = BootstrapData | { unchanged: true; version: number | null };
 

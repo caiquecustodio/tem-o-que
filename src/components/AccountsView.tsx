@@ -7,12 +7,15 @@ import type { OutboxOp } from '../api/outbox';
 import { formatBRL, formatDateTime, parseBRLToCents } from '../utils/format';
 import { PixBillingModal } from './PixBillingModal';
 import { LoyaltyCardPanel } from './LoyaltyCardPanel';
+import { LoyaltyIndicator } from './LoyaltyIndicator';
+import { loyaltyProgressFor, type LoyaltyProgressMap } from '../utils/loyalty';
 
 interface AccountsViewProps {
   employees: Employee[];
   products: Product[];
   settings: StoreSettings;
   loyaltySettings: LoyaltySettings | null;
+  loyaltyProgress: LoyaltyProgressMap | null;
   initialEmployeeId?: number | null;
   quickPayEmployeeId?: number | null;
   onClearQuickPay?: () => void;
@@ -42,6 +45,7 @@ export function AccountsView({
   products,
   settings,
   loyaltySettings,
+  loyaltyProgress: loyaltyByEmployee,
   initialEmployeeId,
   quickPayEmployeeId,
   onClearQuickPay,
@@ -122,6 +126,9 @@ export function AccountsView({
     setLoyaltyProgress(await api.getLoyaltyProgress(selectedId));
     await onDataChanged();
   };
+
+  const loyaltyOf = (employeeId: number) => loyaltyProgressFor(loyaltySettings, loyaltyByEmployee, employeeId, products.find((p) => p.id === loyaltySettings?.product_id)?.name);
+  const statementLoyalty = statement ? loyaltyOf(statement.employee.id) : null;
 
   // Handle quick-pay shortcut triggered from Dashboard
   useEffect(() => {
@@ -279,6 +286,7 @@ export function AccountsView({
           ) : (
             filteredEmployees.map((emp) => {
               const isSelected = emp.id === selectedId;
+              const card = loyaltyOf(emp.id);
               return (
                 <button
                   key={emp.id}
@@ -290,13 +298,14 @@ export function AccountsView({
                     isSelected ? 'bg-emerald-50/70' : 'hover:bg-slate-50'
                   }`}
                 >
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <p className={`text-sm font-semibold truncate ${isSelected ? 'text-emerald-900' : 'text-slate-900'}`}>
                       {emp.name}
                     </p>
                     <p className="text-xs text-slate-500 truncate font-mono tabular-nums mt-0.5">
                       {emp.phone || emp.code}
                     </p>
+                    {card && <div className="mt-1.5 max-w-56"><LoyaltyIndicator progress={card} compact /></div>}
                   </div>
                   <div className="text-right shrink-0">
                     <p
@@ -346,6 +355,7 @@ export function AccountsView({
                 <p className="text-xs text-slate-500 mt-1 font-mono tabular-nums">
                   WhatsApp: {statement.employee.phone || 'Não informado'}
                 </p>
+                {statementLoyalty && <div className="mt-3 sm:w-72"><LoyaltyIndicator progress={statementLoyalty} /></div>}
               </div>
 
               <div className="flex flex-wrap items-center gap-2 no-print">

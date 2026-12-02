@@ -5,6 +5,9 @@ type Env = Cloudflare.Env;
 type Row = Record<string, unknown>;
 type SaleRow = Row & { items: Row[] };
 
+import { buildLoyaltyProgress, emptyLoyaltyProgress, type LoyaltyProgressMap } from '../src/utils/loyalty';
+import type { LoyaltySettings } from '../src/types';
+
 declare global {
   namespace Cloudflare { interface Env { LOGIN_USERNAME?: string; LOGIN_PASSWORD: string; SESSION_SECRET: string; PLATFORM_ADMIN_PASSWORD?: string; CANONICAL_STORE_URL?: string; TURNSTILE_SECRET?: string; TURNSTILE_SITE_KEY?: string } }
 }
@@ -151,26 +154,46 @@ async function bumpDataVersion(rootDb: D1Database, storeId: number) {
 }
 
 /** Progresso sempre derivado das vendas ativas; resgates apenas descontam as recompensas já conquistadas. */
-async function loyaltyProgress(db: D1Database, config: Row, employeeId: number): Promise<Row> {
-  const since = String(config.starts_at ?? '');
-  const purchases = await first<{total:number}>(db, "SELECT COUNT(*) total FROM sales WHERE employee_id=? AND status='active' AND created_at>=?", employeeId, since);
-  const base: Row = { total_purchases: Number(purchases?.total ?? 0), total_product_units: 0, total_cents: 0, redeemed: 0, available: 0, reward_label: '' };
-  if (config.mode === 'value') {
-    const amount = await first<{total:number}>(db, "SELECT COALESCE(SUM(total_cents),0) total FROM sales WHERE employee_id=? AND status='active' AND created_at>=?", employeeId, since);
-    const redeemed = await first<{total:number}>(db, 'SELECT COUNT(*) total FROM loyalty_redemptions WHERE employee_id=?', employeeId);
-    const threshold = Number(config.threshold_cents ?? 7000);
-    const earned = Math.floor(Number(amount?.total ?? 0) / threshold);
-    const redeemedCount = Number(redeemed?.total ?? 0);
-    return { ...base, mode: 'value', total_cents: Number(amount?.total ?? 0), progress: Number(amount?.total ?? 0) % threshold, target: threshold, rewards: earned, redeemed: redeemedCount, available: Math.max(0, earned - redeemedCount), credits: 0, reward_label: String(config.reward_label ?? '1 lanche') };
+async function loadLoyaltyProgress(db: D1Database, config: Row, employeeId?: number): Promise<LoyaltyProgressMap> {
+  const settings = config as unknown as LoyaltySettings;
+  const since = String(config.starts_at ?? ''), productId = Number(config.product_id ?? 0);
+  const only = (column: string) => employeeId === undefined ? '' : ` AND ${column}=?`;
+  const ids = employeeId === undefined ? [] : [employeeId];
+  const none = () => db.prepare('SELECT 0 employee_id,0 total WHERE 0');
+  const [sales, redemptions, units, product] = await db.batch([
+    db.prepare(`SELECT employee_id,COUNT(*) purchases,COALESCE(SUM(total_cents),0) amount FROM sales WHERE status='active' AND created_at>=?${only('employee_id')} GROUP BY employee_id`).bind(since, ...ids),
+    config.mode === 'value'
+      ? db.prepare(`SELECT employee_id,COUNT(*) total FROM loyalty_redemptions WHERE 1=1${only('employee_id')} GROUP BY employee_id`).bind(...ids)
+      : none(),
+    config.mode === 'product'
+      ? db.prepare(`SELECT s.employee_id,COALESCE(SUM(si.quantity),0) total FROM sale_items si JOIN sales s ON s.id=si.sale_id WHERE s.status='active' AND si.product_id=? AND s.created_at>=?${only('s.employee_id')} GROUP BY s.employee_id`).bind(productId, since, ...ids)
+      : none(),
+    db.prepare('SELECT name FROM products WHERE id=?').bind(productId),
+  ]);
+  const byEmployee = (rows: unknown[]) => new Map((rows as Row[]).map((row) => [Number(row.employee_id), row]));
+  const salesBy = byEmployee(sales!.results), redeemedBy = byEmployee(redemptions!.results), unitsBy = byEmployee(units!.results);
+  const productName = String((product!.results[0] as Row | undefined)?.name ?? 'Produto');
+  const result: LoyaltyProgressMap = {};
+  for (const id of new Set([...salesBy.keys(), ...redeemedBy.keys()])) {
+    result[id] = buildLoyaltyProgress(settings, {
+      purchases: Number(salesBy.get(id)?.purchases ?? 0), amountCents: Number(salesBy.get(id)?.amount ?? 0),
+      productUnits: Number(unitsBy.get(id)?.total ?? 0), redeemed: Number(redeemedBy.get(id)?.total ?? 0), productName,
+    });
   }
-  if (config.mode === 'general') {
-    const total = Number(purchases?.total ?? 0), target = Number(config.purchase_threshold);
-    return { ...base, mode: 'general', progress: total % target, target, rewards: 0, credits: Math.floor(total / target) * Number(config.reward_credits), product_name: '' };
-  }
-  const units = await first<{total:number}>(db, "SELECT COALESCE(SUM(si.quantity),0) total FROM sale_items si JOIN sales s ON s.id=si.sale_id WHERE s.employee_id=? AND s.status='active' AND si.product_id=? AND s.created_at>=?", employeeId, Number(config.product_id ?? 0), since);
-  const total = Number(units?.total ?? 0), target = Number(config.product_quantity);
-  const product = config.product_id ? await first<{name:string}>(db, 'SELECT name FROM products WHERE id=?', Number(config.product_id)) : null;
-  return { ...base, mode: 'product', total_product_units: total, progress: total % target, target, rewards: Math.floor(total / target) * Number(config.reward_quantity), credits: 0, product_name: product?.name ?? 'Produto' };
+  return result;
+}
+
+async function loyaltyProgress(db: D1Database, config: Row, employeeId: number) {
+  const found = (await loadLoyaltyProgress(db, config, employeeId))[employeeId];
+  if (found) return found;
+  const product = await first<{name:string}>(db, 'SELECT name FROM products WHERE id=?', Number(config.product_id ?? 0));
+  return emptyLoyaltyProgress(config as unknown as LoyaltySettings, product?.name);
+}
+
+/** Progresso de todos os clientes para os indicadores; null quando o cartão está desligado ou indisponível. */
+async function loyaltyOverview(db: D1Database, config: Row | undefined): Promise<LoyaltyProgressMap | null> {
+  if (!config?.enabled) return null;
+  try { return await loadLoyaltyProgress(db, config); } catch (error) { console.error('Indicadores de fidelidade indisponíveis.', error); return null; }
 }
 
 /** Tudo que o app precisa para abrir, em uma chamada e uma ida ao D1. Responde só `unchanged` se a versão bater. */
@@ -204,6 +227,7 @@ async function bootstrap(rootDb: D1Database, db: D1Database, storeId: number, si
     sales: saleList,
     settings: settings!.results[0] ?? null,
     loyalty: loyalty!.results[0] ?? null,
+    loyaltyProgress: await loyaltyOverview(db, loyalty!.results[0] as Row | undefined),
     summary: {
       total_revenue_cents: revenue, total_credit_sales_cents: revenue,
       total_received_cents: Number((paid!.results[0] as { total: number } | undefined)?.total ?? 0),

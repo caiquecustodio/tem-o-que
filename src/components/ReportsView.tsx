@@ -1,10 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Calendar, CheckCircle2, FileCheck2, Printer, X } from 'lucide-react';
-import type { PeriodReport } from '../types';
+import type { LoyaltySettings, PeriodReport } from '../types';
+import { LoyaltyIndicator } from './LoyaltyIndicator';
+import { loyaltyProgressFor, type LoyaltyProgressMap } from '../utils/loyalty';
 import { api } from '../api/client';
 import { formatBRL, formatDate, formatDateTime } from '../utils/format';
 
 interface ReportsViewProps {
+  loyaltySettings: LoyaltySettings | null;
+  loyaltyProgress: LoyaltyProgressMap | null;
   onOpenEmployeeAccount: (employeeId: number) => void;
 }
 
@@ -12,7 +16,12 @@ function toIsoDate(d: Date): string {
   return d.toISOString().slice(0, 10);
 }
 
-export function ReportsView({ onOpenEmployeeAccount }: ReportsViewProps) {
+export function ReportsView({ loyaltySettings, loyaltyProgress, onOpenEmployeeAccount }: ReportsViewProps) {
+  const showLoyalty = Boolean(loyaltySettings?.enabled && loyaltyProgress);
+  const loyaltyCell = (employeeId: number) => {
+    const card = loyaltyProgressFor(loyaltySettings, loyaltyProgress, employeeId);
+    return card && <LoyaltyIndicator progress={card} compact />;
+  };
   const today = new Date();
   const [preset, setPreset] = useState<'today' | 'week' | 'month' | 'custom'>('month');
   const [startDate, setStartDate] = useState(() => toIsoDate(new Date(today.getFullYear(), today.getMonth(), 1)));
@@ -256,6 +265,7 @@ export function ReportsView({ onOpenEmployeeAccount }: ReportsViewProps) {
                         Ver extrato
                       </button>
                     </div>
+                    {showLoyalty && loyaltyCell(row.employee_id)}
                     <div className="grid grid-cols-3 gap-2 pt-1 text-xs">
                       <div className="bg-slate-50 rounded-xl p-2">
                         <p className="text-[11px] text-slate-500">Consumido</p>
@@ -294,6 +304,7 @@ export function ReportsView({ onOpenEmployeeAccount }: ReportsViewProps) {
                       <th className="py-3 px-4 text-right">Consumido no período</th>
                       <th className="py-3 px-4 text-right">Pago no período</th>
                       <th className="py-3 px-4 text-right">Saldo devedor atual</th>
+                      {showLoyalty && <th className="py-3 px-4">Fidelidade hoje</th>}
                       <th className="py-3 px-4 text-right no-print">Extrato</th>
                     </tr>
                   </thead>
@@ -317,6 +328,7 @@ export function ReportsView({ onOpenEmployeeAccount }: ReportsViewProps) {
                         >
                           {formatBRL(row.current_balance_cents)}
                         </td>
+                        {showLoyalty && <td className="py-3 px-4 min-w-44">{loyaltyCell(row.employee_id)}</td>}
                         <td className="py-3 px-4 text-right no-print">
                           <button
                             onClick={() => onOpenEmployeeAccount(row.employee_id)}

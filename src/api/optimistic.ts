@@ -4,7 +4,8 @@
  * dados são recarregados, a operação sai da fila e o número passa a vir do servidor, sem contar duas vezes.
  * Valores de resumo são aproximações até a sincronização; estoque e saldos seguem a mesma regra do servidor.
  */
-import type { DashboardSummary, Employee, Product, Sale } from '../types';
+import type { DashboardSummary, Employee, LoyaltySettings, Product, Sale } from '../types';
+import { addLoyaltyPurchase, loyaltyProgressFor, type LoyaltyProgressMap } from '../utils/loyalty';
 import type { OutboxOp } from './outbox';
 
 export interface ServerState {
@@ -12,6 +13,8 @@ export interface ServerState {
   products: Product[];
   employees: Employee[];
   sales: Sale[];
+  loyalty: LoyaltySettings | null;
+  loyaltyProgress: LoyaltyProgressMap | null;
 }
 
 const positive = (cents: number) => Math.max(0, cents);
@@ -53,6 +56,9 @@ function applySaleCreate(state: ServerState, op: OutboxOp) {
   };
   state.sales = [sale, ...state.sales];
   adjustEmployee(state, meta.employee_id, meta.total_cents, 0, stamp);
+  const productName = state.products.find((product) => product.id === state.loyalty?.product_id)?.name;
+  const card = loyaltyProgressFor(state.loyalty, state.loyaltyProgress, meta.employee_id, productName);
+  if (card) state.loyaltyProgress = { ...state.loyaltyProgress, [meta.employee_id]: addLoyaltyPurchase(state.loyalty!, card, { totalCents: meta.total_cents, items: meta.items }) };
   if (state.summary) {
     state.summary = {
       ...state.summary,

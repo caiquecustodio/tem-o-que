@@ -19,12 +19,15 @@ import { outbox } from '../api/outbox';
 import { CATEGORY_OPTIONS, formatBRL, formatDateTime, saleRef } from '../utils/format';
 import { ProductImage } from './ProductImage';
 import { LoyaltyCardPanel } from './LoyaltyCardPanel';
+import { LoyaltyIndicator } from './LoyaltyIndicator';
+import { addLoyaltyPurchase, loyaltyProgressFor, type LoyaltyProgressMap } from '../utils/loyalty';
 
 interface PosSalesViewProps {
   products: Product[];
   employees: Employee[];
   sales: Sale[];
   loyaltySettings: LoyaltySettings | null;
+  loyaltyProgress: LoyaltyProgressMap | null;
   storeSettings: StoreSettings;
   storeType: StoreType;
   onDataChanged: () => Promise<void>;
@@ -35,7 +38,7 @@ interface CartItem {
   quantity: number;
 }
 
-export function PosSalesView({ products, employees, sales, loyaltySettings, storeSettings, storeType, onDataChanged }: PosSalesViewProps) {
+export function PosSalesView({ products, employees, sales, loyaltySettings, loyaltyProgress, storeSettings, storeType, onDataChanged }: PosSalesViewProps) {
   const [subTab, setSubTab] = useState<'register' | 'history'>('register');
   const [selectedCategory, setSelectedCategory] = useState<string>('Todos');
   const [search, setSearch] = useState('');
@@ -87,6 +90,13 @@ export function PosSalesView({ products, employees, sales, loyaltySettings, stor
   const cartList = Object.values(cart);
   const cartTotalUnits = cartList.reduce((acc, c) => acc + c.quantity, 0);
   const cartTotalCents = cartList.reduce((acc, c) => acc + c.product.price_cents * c.quantity, 0);
+
+  const loyaltyNow = selectedEmployee
+    ? loyaltyProgressFor(loyaltySettings, loyaltyProgress, selectedEmployee.id, products.find((p) => p.id === loyaltySettings?.product_id)?.name)
+    : null;
+  const loyaltyWithCart = loyaltyNow && cartList.length > 0
+    ? addLoyaltyPurchase(loyaltySettings!, loyaltyNow, { totalCents: cartTotalCents, items: cartList.map((c) => ({ product_id: c.product.id, quantity: c.quantity })) })
+    : null;
 
   const updateCartQty = (product: Product, delta: number) => {
     setFeedback(null);
@@ -297,6 +307,7 @@ export function PosSalesView({ products, employees, sales, loyaltySettings, stor
           ))}
         </select>
         {selectedEmployee && storeType === 'lite' && <p className="text-sm font-semibold text-slate-800">Cliente: {selectedEmployee.name}</p>}
+        {loyaltyNow && <LoyaltyIndicator progress={loyaltyNow} projected={loyaltyWithCart} />}
         {selectedEmployee && storeType !== 'lite' && (
           <div className="flex items-center justify-between text-xs text-slate-500 pt-0.5">
             <span>Saldo em aberto atual</span>
@@ -465,7 +476,7 @@ export function PosSalesView({ products, employees, sales, loyaltySettings, stor
           {/* Left: iFood-inspired Menu & Quick Selector */}
           <div className="lg:col-span-8 space-y-4">
             {/* Mobile Quick Client Selector Banner */}
-            <div className="lg:hidden bg-white border border-slate-200 rounded-2xl p-3.5 flex items-center justify-between gap-3">
+            <div className="lg:hidden bg-white border border-slate-200 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0 flex-1">
                 <p className="text-[11px] font-medium text-slate-500">Vendendo para</p>
                 <select
@@ -492,6 +503,7 @@ export function PosSalesView({ products, employees, sales, loyaltySettings, stor
                 <UserPlus className="w-3.5 h-3.5" />
                 Novo
               </button>
+              {loyaltyNow && <div className="w-full"><LoyaltyIndicator progress={loyaltyNow} projected={loyaltyWithCart} /></div>}
             </div>
 
             {/* Search & Sticky Category Scroller */}

@@ -26,6 +26,7 @@ import { outbox, useOutbox } from './api/outbox';
 import { applyOptimistic } from './api/optimistic';
 import { SyncStatusBar } from './components/SyncStatusBar';
 import type { DashboardSummary, Employee, LoyaltySettings, Product, Sale, StoreSettings, StoreType } from './types';
+import type { LoyaltyProgressMap } from './utils/loyalty';
 import { DEFAULT_BILLING_TEMPLATE } from './utils/pix';
 const lazyView = <K extends string>(load: () => Promise<Record<K, React.ComponentType<any>>>, name: K) => lazy(() => load().then((module) => ({ default: module[name] })));
 const DashboardView = lazyView(() => import('./components/DashboardView'), 'DashboardView');
@@ -148,6 +149,7 @@ export default function App() {
   const [storeSettings, setStoreSettings] = useState<StoreSettings>(DEFAULT_SETTINGS);
   const [storeType, setStoreType] = useState<StoreType>('complete');
   const [loyaltySettings, setLoyaltySettings] = useState<LoyaltySettings | null>(null);
+  const [baseLoyaltyProgress, setLoyaltyProgress] = useState<LoyaltyProgressMap | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -162,9 +164,9 @@ export default function App() {
 
   // Dados do servidor + operações ainda na fila de sincronização = o que o usuário enxerga.
   const { ops: pendingOps } = useOutbox();
-  const { summary, products, employees, sales } = useMemo(
-    () => applyOptimistic({ summary: baseSummary, products: baseProducts, employees: baseEmployees, sales: baseSales }, pendingOps),
-    [baseSummary, baseProducts, baseEmployees, baseSales, pendingOps],
+  const { summary, products, employees, sales, loyaltyProgress } = useMemo(
+    () => applyOptimistic({ summary: baseSummary, products: baseProducts, employees: baseEmployees, sales: baseSales, loyalty: loyaltySettings, loyaltyProgress: baseLoyaltyProgress }, pendingOps),
+    [baseSummary, baseProducts, baseEmployees, baseSales, loyaltySettings, baseLoyaltyProgress, pendingOps],
   );
 
   const cacheKey = `bootstrap:${getStoreSlugFromPath()}`;
@@ -178,7 +180,9 @@ export default function App() {
     setSales(data.sales);
     if (data.settings) setStoreSettings(data.settings);
     setLoyaltySettings(data.loyalty);
-    dataVersionRef.current = data.version;
+    setLoyaltyProgress(data.loyaltyProgress ?? null);
+    // Cache salvo antes dos indicadores não tem o progresso: força uma carga completa.
+    dataVersionRef.current = data.loyaltyProgress === undefined ? null : data.version;
     hasDataRef.current = true;
   }, []);
 
@@ -426,13 +430,14 @@ export default function App() {
                   {storeType === 'lite' && <div className="space-y-3"><h2 className="text-lg font-semibold text-slate-900">Lucro</h2><ProfitReportView /></div>}
                 </div>
               )}
-              {storeType === 'lite' && activeTab === 'customers' && <LiteCustomersView customers={employees} onDataChanged={refreshAll} />}
+              {storeType === 'lite' && activeTab === 'customers' && <LiteCustomersView customers={employees} products={products} settings={storeSettings} loyaltySettings={loyaltySettings} loyaltyProgress={loyaltyProgress} onDataChanged={refreshAll} />}
               {activeTab === 'pos' && (
                 <PosSalesView
                   products={products}
                   employees={employees}
                   sales={sales}
                   loyaltySettings={loyaltySettings}
+                  loyaltyProgress={loyaltyProgress}
                   storeSettings={storeSettings}
                   storeType={storeType}
                   onDataChanged={refreshAll}
@@ -445,6 +450,7 @@ export default function App() {
                   products={products}
                   settings={storeSettings}
                   loyaltySettings={loyaltySettings}
+                  loyaltyProgress={loyaltyProgress}
                   initialEmployeeId={focusedAccountId}
                   quickPayEmployeeId={quickPayEmployeeId}
                   onClearQuickPay={() => setQuickPayEmployeeId(null)}
@@ -463,10 +469,10 @@ export default function App() {
               )}
               {storeType !== 'lite' && activeTab === 'profit' && <ProfitReportView />}
               {storeType !== 'lite' && activeTab === 'reservations' && <ReservationsView products={products} onDataChanged={refreshAll} />}
-              {storeType !== 'lite' && activeTab === 'reports' && <ReportsView onOpenEmployeeAccount={handleOpenEmployeeAccount} />}
+              {storeType !== 'lite' && activeTab === 'reports' && <ReportsView loyaltySettings={loyaltySettings} loyaltyProgress={loyaltyProgress} onOpenEmployeeAccount={handleOpenEmployeeAccount} />}
               {storeType !== 'lite' && activeTab === 'menu' && <MenuView products={products} settings={storeSettings} />}
               {storeType !== 'lite' && activeTab === 'settings' && (
-                <SettingsView settings={storeSettings} loyaltySettings={loyaltySettings} products={products} onSettingsUpdated={setStoreSettings} onLoyaltySettingsUpdated={setLoyaltySettings} />
+                <SettingsView settings={storeSettings} loyaltySettings={loyaltySettings} products={products} onSettingsUpdated={setStoreSettings} onLoyaltySettingsUpdated={(updated: LoyaltySettings) => { setLoyaltySettings(updated); void refreshAll(); }} />
               )}
             </Suspense>
           )}
