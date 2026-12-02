@@ -184,6 +184,12 @@ export function PosSalesView({ products, employees, sales, loyaltySettings, loya
     }
   };
 
+  const handleAdjustLoyalty = async (payload: { amount_cents: number; note: string }) => {
+    if (!selectedEmployee) return;
+    setLoyaltyAfterSale(await api.adjustLoyaltyCredit(selectedEmployee.id, payload));
+    await onDataChanged();
+  };
+
   const handleRedeemLoyalty = async (payload: { product_id?: number | null; note: string }) => {
     if (!selectedEmployee) return;
     const employeeId = selectedEmployee.id;
@@ -467,6 +473,7 @@ export function PosSalesView({ products, employees, sales, loyaltySettings, loya
           pixKey={storeSettings.pix_key}
           pixKeyType={storeSettings.pix_key_type}
           products={products}
+          onAdjust={handleAdjustLoyalty}
           onRedeem={handleRedeemLoyalty}
         />
       )}

@@ -59,6 +59,13 @@ export function addLoyaltyPurchase(config: LoyaltySettings, current: LoyaltyProg
   });
 }
 
+/** Progresso como ficaria depois de um ajuste manual de crédito (positivo ou negativo), no modo por valor. */
+export function withAdjustedAmount(current: LoyaltyProgress, deltaCents: number): LoyaltyProgress {
+  const total = Math.max(0, current.total_cents + deltaCents);
+  const rewards = Math.floor(total / current.target);
+  return { ...current, total_cents: total, progress: total % current.target, rewards, available: Math.max(0, rewards - current.redeemed) };
+}
+
 /** Progresso de um cliente; quem ainda não comprou aparece zerado. Null = nada a mostrar. */
 export function loyaltyProgressFor(config: LoyaltySettings | null, progress: LoyaltyProgressMap | null, employeeId: number, productName?: string): LoyaltyProgress | null {
   if (!config?.enabled || !progress) return null;

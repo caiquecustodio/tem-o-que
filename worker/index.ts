@@ -12,10 +12,11 @@ declare global {
   namespace Cloudflare { interface Env { LOGIN_USERNAME?: string; LOGIN_PASSWORD: string; SESSION_SECRET: string; PLATFORM_ADMIN_PASSWORD?: string; CANONICAL_STORE_URL?: string; TURNSTILE_SECRET?: string; TURNSTILE_SITE_KEY?: string } }
 }
 
+const MAX_LOYALTY_ADJUSTMENT_CENTS = 1_000_000;
 const now = () => new Date().toISOString();
 const json = (value: unknown, status = 200) => Response.json(value, { status, headers: { 'Cache-Control': 'private, no-store' } });
 const err = (message: string, status = 400) => json({ error: message }, status);
-const STORE_TABLES = ['products','price_history','employees','sales','sale_items','payments','stock_movements','period_closures','store_settings','loyalty_settings','loyalty_redemptions','auth_credentials','reservation_offers','orders','order_items'];
+const STORE_TABLES = ['products','price_history','employees','sales','sale_items','payments','stock_movements','period_closures','store_settings','loyalty_settings','loyalty_redemptions','loyalty_adjustments','auth_credentials','reservation_offers','orders','order_items'];
 const RESERVATION_TABLES = ['reservation_offers','orders','order_items'];
 
 const CACHE_TTL_MS = 15_000;
@@ -100,6 +101,8 @@ async function ensureLoyaltySchema(rootDb: D1Database, storeId: number) {
   }
   if (!await first(rootDb, "SELECT name FROM sqlite_master WHERE type='table' AND name=?", `loyalty_redemptions__${storeId}`)) await cloneStoreTable(rootDb, 'loyalty_redemptions', storeId);
   await run(rootDb, `CREATE INDEX IF NOT EXISTS idx_loyalty_redemptions_employee__${storeId} ON loyalty_redemptions__${storeId}(employee_id)`);
+  if (!await first(rootDb, "SELECT name FROM sqlite_master WHERE type='table' AND name=?", `loyalty_adjustments__${storeId}`)) await cloneStoreTable(rootDb, 'loyalty_adjustments', storeId);
+  await run(rootDb, `CREATE INDEX IF NOT EXISTS idx_loyalty_adjustments_employee__${storeId} ON loyalty_adjustments__${storeId}(employee_id)`);
 }
 
 async function cloneStoreTable(db: D1Database, table: string, storeId: number) {
@@ -160,7 +163,7 @@ async function loadLoyaltyProgress(db: D1Database, config: Row, employeeId?: num
   const only = (column: string) => employeeId === undefined ? '' : ` AND ${column}=?`;
   const ids = employeeId === undefined ? [] : [employeeId];
   const none = () => db.prepare('SELECT 0 employee_id,0 total WHERE 0');
-  const [sales, redemptions, units, product] = await db.batch([
+  const [sales, redemptions, units, product, adjustments] = await db.batch([
     db.prepare(`SELECT employee_id,COUNT(*) purchases,COALESCE(SUM(total_cents),0) amount FROM sales WHERE status='active' AND created_at>=?${only('employee_id')} GROUP BY employee_id`).bind(since, ...ids),
     config.mode === 'value'
       ? db.prepare(`SELECT employee_id,COUNT(*) total FROM loyalty_redemptions WHERE 1=1${only('employee_id')} GROUP BY employee_id`).bind(...ids)
@@ -169,14 +172,17 @@ async function loadLoyaltyProgress(db: D1Database, config: Row, employeeId?: num
       ? db.prepare(`SELECT s.employee_id,COALESCE(SUM(si.quantity),0) total FROM sale_items si JOIN sales s ON s.id=si.sale_id WHERE s.status='active' AND si.product_id=? AND s.created_at>=?${only('s.employee_id')} GROUP BY s.employee_id`).bind(productId, since, ...ids)
       : none(),
     db.prepare('SELECT name FROM products WHERE id=?').bind(productId),
+    config.mode === 'value'
+      ? db.prepare(`SELECT employee_id,SUM(amount_cents) total FROM loyalty_adjustments WHERE 1=1${only('employee_id')} GROUP BY employee_id`).bind(...ids)
+      : none(),
   ]);
   const byEmployee = (rows: unknown[]) => new Map((rows as Row[]).map((row) => [Number(row.employee_id), row]));
-  const salesBy = byEmployee(sales!.results), redeemedBy = byEmployee(redemptions!.results), unitsBy = byEmployee(units!.results);
+  const salesBy = byEmployee(sales!.results), redeemedBy = byEmployee(redemptions!.results), unitsBy = byEmployee(units!.results), adjustedBy = byEmployee(adjustments!.results);
   const productName = String((product!.results[0] as Row | undefined)?.name ?? 'Produto');
   const result: LoyaltyProgressMap = {};
-  for (const id of new Set([...salesBy.keys(), ...redeemedBy.keys()])) {
+  for (const id of new Set([...salesBy.keys(), ...redeemedBy.keys(), ...adjustedBy.keys()])) {
     result[id] = buildLoyaltyProgress(settings, {
-      purchases: Number(salesBy.get(id)?.purchases ?? 0), amountCents: Number(salesBy.get(id)?.amount ?? 0),
+      purchases: Number(salesBy.get(id)?.purchases ?? 0), amountCents: Math.max(0, Number(salesBy.get(id)?.amount ?? 0) + Number(adjustedBy.get(id)?.total ?? 0)),
       productUnits: Number(unitsBy.get(id)?.total ?? 0), redeemed: Number(redeemedBy.get(id)?.total ?? 0), productName,
     });
   }
@@ -643,6 +649,20 @@ async function routeApi(req: Request, env: Env, store: ManagedStore, rootDb: D1D
       const employeeId = Number(loyaltyCardMatch[1]), config = await first<Row>(db, 'SELECT * FROM loyalty_settings WHERE id=1');
       if (!config) return err('Configuração de fidelidade não encontrada.', 404);
       if (!await first(db, 'SELECT id FROM employees WHERE id=?', employeeId)) return err('Cliente não encontrado.', 404);
+      return json(await loyaltyProgress(db, config, employeeId));
+    }
+    if (path === '/api/loyalty/adjust' && method === 'POST') {
+      const d = await body(req);
+      const config = await first<Row>(db, 'SELECT * FROM loyalty_settings WHERE id=1');
+      if (!config?.enabled || config.mode !== 'value') return err('A fidelidade por valor não está ativa.', 409);
+      const employeeId = Number(d.employee_id), amount = Number(d.amount_cents);
+      if (!Number.isInteger(amount) || amount === 0 || Math.abs(amount) > MAX_LOYALTY_ADJUSTMENT_CENTS) return err('Informe um valor de crédito válido (até R$ 10.000,00).');
+      if (!await first(db, 'SELECT id FROM employees WHERE id=?', employeeId)) return err('Cliente não encontrado.', 404);
+      const current = await loyaltyProgress(db, config, employeeId);
+      if (current.total_cents + amount < 0) return err('Não é possível retirar mais do que o cliente tem acumulado.', 409);
+      await run(db, 'INSERT INTO loyalty_adjustments(employee_id,amount_cents,note,created_by,created_at) VALUES(?,?,?,?,?)',
+        employeeId, amount, String(d.note ?? '').trim().slice(0, 160), String(d.created_by ?? 'Administrador').trim().slice(0, 80) || 'Administrador', now());
+      console.log(JSON.stringify({ event: 'loyalty_adjustment', store: store.slug, employeeId, amount }));
       return json(await loyaltyProgress(db, config, employeeId));
     }
     if (path === '/api/loyalty/redeem' && method === 'POST') {

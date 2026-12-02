@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Download, Gift, LoaderCircle } from 'lucide-react';
 import type { LoyaltyProgress, LoyaltySettings, PixKeyType, Product } from '../types';
 import { generateLoyaltyCardImage } from '../utils/loyaltyCardImage';
+import { LoyaltyCreditForm, type LoyaltyAdjustPayload } from './LoyaltyCreditForm';
 
 interface LoyaltyCardPanelProps {
   config: LoyaltySettings;
@@ -12,12 +13,16 @@ interface LoyaltyCardPanelProps {
   pixKey?: string;
   pixKeyType?: PixKeyType;
   products?: Product[];
+  onAdjust?: (payload: LoyaltyAdjustPayload) => Promise<void>;
   onRedeem?: (payload: { product_id?: number | null; note: string }) => Promise<void>;
 }
 
-export function LoyaltyCardPanel({ config, progress, customerName, storeName, logoDataUrl, pixKey, pixKeyType, products = [], onRedeem }: LoyaltyCardPanelProps) {
+export function LoyaltyCardPanel({ config, progress, customerName, storeName, logoDataUrl, pixKey, pixKeyType, products = [], onAdjust, onRedeem }: LoyaltyCardPanelProps) {
   const [image, setImage] = useState('');
   const [showRedeem, setShowRedeem] = useState(false);
+  const [showCredit, setShowCredit] = useState(false);
+  // Trocar de cliente fecha o formulário para o crédito não ir para a pessoa errada.
+  useEffect(() => { setShowCredit(false); setShowRedeem(false); }, [customerName]);
   const [productId, setProductId] = useState('');
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -70,6 +75,19 @@ export function LoyaltyCardPanel({ config, progress, customerName, storeName, lo
         </button>
       </div>
       {image ? <img src={image} alt={`Cartão fidelidade de ${customerName}`} className="h-auto max-h-[75vh] w-auto max-w-full rounded-2xl shadow-sm sm:max-w-2xl" /> : <div className="h-36 max-w-2xl animate-pulse rounded-2xl bg-slate-100" />}
+
+      {isValue && onAdjust && (
+        <div className="max-w-2xl space-y-2">
+          <button type="button" aria-expanded={showCredit} onClick={() => setShowCredit((open) => !open)} className="min-h-11 rounded-lg border border-emerald-700 px-3 text-xs font-semibold text-emerald-700">
+            {showCredit ? 'Cancelar' : 'Editar crédito'}
+          </button>
+          {showCredit && (
+            <div className="rounded-xl border border-emerald-100 bg-emerald-50/60 p-3">
+              <LoyaltyCreditForm key={customerName} progress={progress} onSubmit={onAdjust} onDone={() => setShowCredit(false)} />
+            </div>
+          )}
+        </div>
+      )}
 
       {isValue && onRedeem && (
         <div className="max-w-2xl rounded-xl border border-emerald-100 bg-emerald-50/60 p-3 space-y-2">

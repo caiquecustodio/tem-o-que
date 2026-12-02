@@ -120,6 +120,12 @@ export function AccountsView({
     return () => { active = false; };
   }, [selectedId, employees, loyaltySettings]);
 
+  const handleAdjustLoyalty = async (payload: { amount_cents: number; note: string }) => {
+    if (!selectedId) return;
+    setLoyaltyProgress(await api.adjustLoyaltyCredit(selectedId, payload));
+    await onDataChanged();
+  };
+
   const handleRedeemLoyalty = async (payload: { product_id?: number | null; note: string }) => {
     if (!selectedId) return;
     await api.redeemLoyaltyReward(selectedId, payload);
@@ -419,6 +425,7 @@ export function AccountsView({
                 pixKey={settings.pix_key}
                 pixKeyType={settings.pix_key_type}
                 products={products}
+                onAdjust={handleAdjustLoyalty}
                 onRedeem={handleRedeemLoyalty}
               />
             )}

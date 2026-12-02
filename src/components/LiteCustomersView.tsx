@@ -40,6 +40,11 @@ export function LiteCustomersView({ customers, products, settings, loyaltySettin
     }
   };
 
+  const adjust = async (customerId: number, payload: { amount_cents: number; note: string }) => {
+    await api.adjustLoyaltyCredit(customerId, payload);
+    await onDataChanged();
+  };
+
   const redeem = async (customerId: number, payload: { product_id?: number | null; note: string }) => {
     await api.redeemLoyaltyReward(customerId, payload);
     await onDataChanged();
@@ -85,6 +90,7 @@ export function LiteCustomersView({ customers, products, settings, loyaltySettin
                     pixKey={settings.pix_key}
                     pixKeyType={settings.pix_key_type}
                     products={products}
+                    onAdjust={(payload) => adjust(customer.id, payload)}
                     onRedeem={(payload) => redeem(customer.id, payload)}
                   />
                 )}
