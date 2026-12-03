@@ -3,6 +3,7 @@ import App from './App.tsx';
 import { PlatformAdminView } from './components/PlatformAdminView.tsx';
 import { lazy, Suspense } from 'react';
 import { PwaInstallPrompt } from './components/PwaInstallPrompt.tsx';
+import { UpdateNotice } from './components/UpdateNotice.tsx';
 
 const PublicOrderView = lazy(() => import('./components/PublicOrderView.tsx').then((module) => ({ default: module.PublicOrderView })));
 import './index.css';
@@ -20,5 +21,5 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
 createRoot(document.getElementById('root')!).render(
   isPublicOrderPage
     ? <Suspense fallback={<p className="p-8 text-center text-sm text-slate-500">Carregando…</p>}><PublicOrderView /></Suspense>
-    : <>{isPlatformRoot ? <PlatformAdminView /> : <App />}<PwaInstallPrompt /></>,
+    : <>{isPlatformRoot ? <PlatformAdminView /> : <App />}<PwaInstallPrompt /><UpdateNotice /></>,
 );
