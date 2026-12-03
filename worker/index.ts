@@ -695,10 +695,13 @@ async function routeApi(req: Request, env: Env, store: ManagedStore, rootDb: D1D
       const d = await body(req), price = Math.round(Number(d.price_cents ?? old.price_cents)), stamp = now();
       if (!Number.isFinite(price) || price < 0) return err('Preço inválido.');
       const editedCost = parseCost(d.cost_cents); if (editedCost === false) return err('Custo de compra inválido.');
+      // Correção pedida pela dona (ex.: informou o total no lugar do unitário): única forma de reescrever o custo congelado.
+      const fixPastSales = d.apply_cost_to_past_sales === true && editedCost !== undefined;
       const stmts: D1PreparedStatement[] = [];
       if (price !== Number(old.price_cents)) stmts.push(db.prepare(`INSERT INTO price_history(product_id,old_price_cents,new_price_cents,reason,changed_by,created_at) VALUES(?,?,?,?,?,?)`).bind(id, old.price_cents, price, d.price_reason ?? 'Alteração de tabela de preços', d.changed_by ?? 'Administrador', stamp));
       stmts.push(db.prepare(`UPDATE products SET name=?,description=?,category=?,image_url=?,price_cents=?,cost_cents=?,min_stock=?,available=?,updated_at=? WHERE id=?`).bind(
         String(d.name ?? old.name).trim(), String(d.description ?? old.description), String(d.category ?? old.category).trim(), String(d.image_url ?? old.image_url), price, editedCost === undefined ? (old.cost_cents ?? null) : editedCost, Math.max(0, Number(d.min_stock ?? old.min_stock)), d.available === undefined ? old.available : (d.available ? 1 : 0), stamp, id));
+      if (fixPastSales) stmts.push(db.prepare('UPDATE sale_items SET unit_cost_cents=? WHERE product_id=?').bind(editedCost, id));
       await batch(db, stmts); return json(await first(db, 'SELECT * FROM products WHERE id=?', id));
     }
     if (path === '/api/price-history' && method === 'GET') {

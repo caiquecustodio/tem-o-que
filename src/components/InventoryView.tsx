@@ -19,6 +19,7 @@ function ProductSheet({ product, onClose, onSaved }: { product: Product | null; 
   const [stock, setStock] = useState(product?.stock ?? 0);
   const [cost, setCost] = useState(centsToInput(product?.cost_cents));
   const [showCost, setShowCost] = useState(product?.cost_cents != null);
+  const [fixPastSales, setFixPastSales] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -36,7 +37,7 @@ function ProductSheet({ product, onClose, onSaved }: { product: Product | null; 
     try {
       const priceCents = parseBRLToCents(price), costCents = parseOptionalBRLToCents(cost);
       if (product) {
-        await api.updateProduct(product.id, { name: name.trim(), description: product.description, category: product.category, image_url: product.image_url, price_cents: priceCents, cost_cents: costCents, min_stock: product.min_stock, available: 1 });
+        await api.updateProduct(product.id, { name: name.trim(), description: product.description, category: product.category, image_url: product.image_url, price_cents: priceCents, cost_cents: costCents, apply_cost_to_past_sales: fixPastSales, min_stock: product.min_stock, available: 1 });
         if (stock !== product.stock) await api.adjustStock(product.id, { type: 'adjustment', new_stock: stock, reason: 'Quantidade corrigida pelo estoque' });
       } else {
         await api.createProduct({ name: name.trim(), description: '', category: 'Outros', image_url: CATEGORY_IMAGES.Outros, price_cents: priceCents, cost_cents: costCents, stock, min_stock: 0, available: 1 });
@@ -56,6 +57,7 @@ function ProductSheet({ product, onClose, onSaved }: { product: Product | null; 
     finally { setSaving(false); }
   };
 
+  const costAbovePrice = (parseOptionalBRLToCents(cost) ?? 0) > parseBRLToCents(price) && parseBRLToCents(price) > 0;
   const field = 'w-full min-h-12 rounded-xl border border-slate-300 bg-white px-4 text-base';
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 sm:items-center sm:p-4" onClick={() => !saving && onClose()}>
@@ -81,10 +83,19 @@ function ProductSheet({ product, onClose, onSaved }: { product: Product | null; 
             </div>
           </div>
           {showCost ? (
-            <label className="block space-y-1.5 text-sm font-semibold text-slate-800">Quanto você pagou em cada um (R$)
-              <input inputMode="decimal" value={cost} onChange={(e) => setCost(e.target.value)} placeholder="Deixe em branco se não souber" className={`${field} font-mono font-normal`} />
-              <span className="block text-xs font-normal text-slate-500">Serve só para mostrar seu lucro.</span>
-            </label>
+            <div className="space-y-2">
+              <label className="block space-y-1.5 text-sm font-semibold text-slate-800">Quanto você pagou em cada um (R$)
+                <input inputMode="decimal" value={cost} onChange={(e) => setCost(e.target.value)} placeholder="Deixe em branco se não souber" className={`${field} font-mono font-normal`} />
+                <span className="block text-xs font-normal text-slate-500">Valor de uma unidade só, não o total da compra. Serve para mostrar seu lucro.</span>
+              </label>
+              {costAbovePrice && <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Esse custo é maior que o preço de venda. Confira se não é o total da compra.</p>}
+              {product && (
+                <label className="flex min-h-11 items-start gap-2.5 rounded-xl border border-slate-200 p-3 text-sm text-slate-700">
+                  <input type="checkbox" checked={fixPastSales} onChange={(e) => setFixPastSales(e.target.checked)} className="mt-0.5 h-4 w-4" />
+                  <span>Corrigir também o lucro das vendas já feitas<span className="block text-xs text-slate-500">Use se o custo estava errado. Todas as vendas deste produto passam a usar o valor acima.</span></span>
+                </label>
+              )}
+            </div>
           ) : (
             <button type="button" onClick={() => setShowCost(true)} className="min-h-11 text-sm font-semibold text-emerald-700">+ Informar quanto paguei (para ver o lucro)</button>
           )}

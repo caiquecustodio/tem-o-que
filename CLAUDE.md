@@ -38,6 +38,7 @@ Testar local, commit, push direto na `main`. Deploy: `npm run cf:deploy` (aplica
 ## Custo e lucro
 - Custo de compra é **opcional** (`products.cost_cents`, null = não informado). Editável no Estoque (tela simples, que vale para todas as lojas) e no Catálogo. PUT sem `cost_cents` mantém; `null` ou vazio limpa. Entrada de estoque aceita `unit_cost_cents` e atualiza o custo atual.
 - Cada venda congela o custo em `sale_items.unit_cost_cents`; mudar o custo depois não reescreve o lucro do passado.
+- Custo informado errado: no Estoque, “Corrigir também o lucro das vendas já feitas” envia `apply_cost_to_past_sales` no `PUT /api/products/:id` e reescreve `unit_cost_cents` de todas as vendas do produto (custo vazio limpa).
 - `GET /api/profit-report?startDate&endDate[&useCurrentCost=1]`: lucro só sobre itens com custo; o restante aparece como "sem custo". `useCurrentCost` estima vendas antigas usando o custo atual. UI: `ProfitReportView` (aba Lucro; na loja Lite fica abaixo do relatório rápido).
 - Lojas antigas ganham as colunas em `ensureCostSchema` na primeira requisição.
 

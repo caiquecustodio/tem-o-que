@@ -115,6 +115,8 @@ export const api = {
       min_stock: number;
       available: number;
       price_reason?: string;
+      /** Reescreve o custo congelado das vendas já feitas deste produto. */
+      apply_cost_to_past_sales?: boolean;
     }
   ) => request<Product>(`/api/products/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
   deleteProduct: (id: number) => request<{ deleted: boolean }>(`/api/products/${id}`, { method: 'DELETE' }),
