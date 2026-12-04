@@ -68,6 +68,8 @@ export async function request<T>(url: string, options?: RequestInit): Promise<T>
   return data as T;
 }
 
+export type LoyaltyRedeemPayload = { product_id?: number | null; quantity?: number; cover_cents?: number | null; payment_status?: 'paid' | 'pending'; note?: string };
+
 export const api = {
   getProfitReport: (startDate: string, endDate: string, useCurrentCost: boolean) =>
     request<ProfitReport>(`/api/profit-report?startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}${useCurrentCost ? '&useCurrentCost=1' : ''}`),
@@ -187,7 +189,7 @@ export const api = {
   getLoyaltyProgress: (employeeId: number) => request<LoyaltyProgress>(`/api/loyalty/cards/${employeeId}`),
   adjustLoyaltyCredit: (employeeId: number, payload: { amount_cents: number; note: string }) =>
     request<LoyaltyProgress>('/api/loyalty/adjust', { method: 'POST', body: JSON.stringify({ employee_id: employeeId, ...payload }) }),
-  redeemLoyaltyReward: (employeeId: number, payload: { product_id?: number | null; note?: string }) =>
+  redeemLoyaltyReward: (employeeId: number, payload: LoyaltyRedeemPayload) =>
     request<LoyaltyProgress>('/api/loyalty/redeem', { method: 'POST', body: JSON.stringify({ employee_id: employeeId, ...payload }) }),
   updateSettings: (payload: {
     store_name: string;

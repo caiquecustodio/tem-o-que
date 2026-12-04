@@ -5,7 +5,8 @@ type Env = Cloudflare.Env;
 type Row = Record<string, unknown>;
 type SaleRow = Row & { items: Row[] };
 
-import { buildLoyaltyProgress, type LoyaltyProgressMap } from '../src/utils/loyalty';
+import { buildLoyaltyProgress, MAX_REDEEM_QUANTITY, splitRedemption, type LoyaltyProgressMap } from '../src/utils/loyalty';
+import { formatBRL } from '../src/utils/format';
 import type { LoyaltySettings } from '../src/types';
 
 declare global {
@@ -355,7 +356,7 @@ async function changePassword(req: Request, env: Env, storeSlug: string) {
   return new Response(JSON.stringify({updated:true}),{headers:{'Content-Type':'application/json','Set-Cookie':await sessionCookie(version,env,storeSlug)}});
 }
 
-async function createSale(db: D1Database, input: { employee_id: number; items: Array<{ product_id: number; quantity: number }>; notes?: string; created_by?: string; payment_status?: 'paid' | 'pending'; corrected_from_sale_id?: number | null; stockCredits?: Map<number, number>; preStatements?: D1PreparedStatement[]; saleId?: number }) {
+async function createSale(db: D1Database, input: { employee_id: number; items: Array<{ product_id: number; quantity: number }>; notes?: string; created_by?: string; payment_status?: 'paid' | 'pending'; corrected_from_sale_id?: number | null; stockCredits?: Map<number, number>; preStatements?: D1PreparedStatement[]; saleId?: number; chargeCents?: number }) {
   const employee = await first<{ id: number; name: string; active: number }>(db, 'SELECT id,name,active FROM employees WHERE id=?', input.employee_id);
   if (!employee) throw new Error('Cliente não encontrado.');
   if (!employee.active) throw new Error('Cliente está inativo.');
@@ -374,6 +375,13 @@ async function createSale(db: D1Database, input: { employee_id: number; items: A
     const before = Number(product.stock) + (input.stockCredits?.get(pid) ?? 0);
     if (before < qty) throw new Error(`Estoque insuficiente para "${product.name}" (disponível: ${before}).`);
     lines.push({ id: pid, product, qty, subtotal: Number(product.price_cents) * qty, before });
+  }
+  // Cobrança parcial (diferença do brinde): o estoque sai inteiro, mas só o valor informado é cobrado.
+  if (input.chargeCents !== undefined) {
+    if (lines.length !== 1) throw new Error('Cobrança parcial vale para um único produto.');
+    const line = lines[0]!;
+    line.subtotal = input.chargeCents;
+    line.product = { ...line.product, price_cents: Math.round(input.chargeCents / line.qty) };
   }
   const saleId = input.saleId ?? await newId(db, 'sales'), stamp = now(), actor = input.created_by || 'Administrador';
   const total = lines.reduce((sum, line) => sum + line.subtotal, 0);
@@ -430,7 +438,9 @@ async function editSale(db: D1Database, saleId: number, input: { items?: unknown
       if (!product) throw new Error(`Produto #${productId} não encontrado.`);
       if (!old && !product.available) throw new Error(`O produto "${product.name}" está indisponível para venda.`);
       const price = want.price ?? Number(old?.unit_price_cents ?? product.price_cents);
-      const subtotal = price * want.qty;
+      // Item intocado mantém o subtotal gravado (a cobrança parcial do brinde pode não ser múltiplo da quantidade).
+      const untouched = old && want.qty === Number(old.quantity) && price === Number(old.unit_price_cents);
+      const subtotal = untouched ? Number(old.subtotal_cents) : price * want.qty;
       total += subtotal;
       statements.push(db.prepare('INSERT INTO sale_items(sale_id,product_id,product_name,quantity,unit_price_cents,subtotal_cents,unit_cost_cents) VALUES(?,?,?,?,?,?,?)')
         .bind(saleId, productId, old?.product_name ?? product.name, want.qty, price, subtotal, old ? old.unit_cost_cents ?? null : product.cost_cents ?? null));
@@ -651,22 +661,42 @@ async function routeApi(req: Request, env: Env, store: ManagedStore, rootDb: D1D
       const progress = await loyaltyProgress(db, config, employeeId);
       if (Number(progress.available) <= 0) return err('Ainda não há recompensa disponível para este cliente.', 409);
       const productId = d.product_id ? Number(d.product_id) : null;
-      const product = productId ? await first<Row>(db, 'SELECT id,name,stock FROM products WHERE id=?', productId) : null;
+      const product = productId ? await first<Row>(db, 'SELECT id,name,price_cents,stock FROM products WHERE id=?', productId) : null;
       if (productId && !product) return err('Produto não encontrado.', 404);
-      if (product && Number(product.stock) < 1) return err(`Estoque insuficiente para "${product.name}".`, 409);
+      const quantity = Number(d.quantity ?? 1);
+      if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_REDEEM_QUANTITY) return err(`Informe uma quantidade entre 1 e ${MAX_REDEEM_QUANTITY}.`);
+      const cover = d.cover_cents === undefined || d.cover_cents === null ? null : Number(d.cover_cents);
+      if (cover !== null && (!Number.isInteger(cover) || cover <= 0)) return err('Informe um valor de brinde válido.');
+      if (product && Number(product.stock) < quantity) return err(`Estoque insuficiente para "${product.name}" (disponível: ${product.stock}).`, 409);
       const stamp = now();
       const createdBy = String(d.created_by ?? 'Administrador').trim().slice(0, 80) || 'Administrador';
-      const statements: D1PreparedStatement[] = [
-        db.prepare('INSERT INTO loyalty_redemptions(employee_id,product_id,redeemed_at,created_by,note) VALUES(?,?,?,?,?)')
-          .bind(employeeId, productId, stamp, createdBy, String(d.note ?? '').trim().slice(0, 160)),
-      ];
-      if (product) {
-        const before = Number(product.stock), after = before - 1;
-        statements.push(db.prepare('UPDATE products SET stock=?,updated_at=? WHERE id=?').bind(after, stamp, productId),
-          db.prepare(`INSERT INTO stock_movements(product_id,type,quantity_delta,stock_before,stock_after,reason,created_by,created_at) VALUES(?,?,?,?,?,?,?,?)`)
-            .bind(productId, 'sale', -1, before, after, `Resgate de fidelidade (${String(config.reward_label ?? '1 lanche')})`, createdBy, stamp));
+      const note = String(d.note ?? '').trim().slice(0, 160);
+      const redemption = db.prepare('INSERT INTO loyalty_redemptions(employee_id,product_id,redeemed_at,created_by,note) VALUES(?,?,?,?,?)')
+        .bind(employeeId, productId, stamp, createdBy, note);
+      const split = product ? splitRedemption(Number(product.price_cents), quantity, cover) : null;
+      if (product && split && split.extra > 0) {
+        // O que passa do brinde vira venda: baixa o estoque, conta no próximo cartão e fica pago ou no fiado.
+        if (d.payment_status !== 'paid' && d.payment_status !== 'pending') return err('Informe se a diferença foi paga ou ficou devendo.');
+        const lite = store.store_type === 'lite', saleId = await newId(db, 'sales');
+        const preStatements = [redemption];
+        if (!lite && d.payment_status === 'paid') {
+          const paymentId = await newId(db, 'payments');
+          preStatements.push(db.prepare('INSERT INTO payments(id,employee_id,amount_cents,method,received_by,notes,balance_after_cents,created_at) VALUES(?,?,?,?,?,?,?,?)')
+            .bind(paymentId, employeeId, split.extra, 'Dinheiro', createdBy, `Diferença do brinde (Venda #${saleId})`, await balance(db, employeeId), stamp));
+        }
+        await createSale(db, { employee_id: employeeId, items: [{ product_id: Number(product.id), quantity }], created_by: createdBy, saleId, preStatements, chargeCents: split.extra,
+          payment_status: lite ? d.payment_status : undefined,
+          notes: `Diferença do brinde: ${quantity} × ${product.name} (total ${formatBRL(split.total)}, brinde ${formatBRL(split.covered)})` });
+      } else {
+        const statements: D1PreparedStatement[] = [redemption];
+        if (product) {
+          const before = Number(product.stock), after = before - quantity;
+          statements.push(db.prepare('UPDATE products SET stock=?,updated_at=? WHERE id=?').bind(after, stamp, productId),
+            db.prepare(`INSERT INTO stock_movements(product_id,type,quantity_delta,stock_before,stock_after,reason,created_by,created_at) VALUES(?,?,?,?,?,?,?,?)`)
+              .bind(productId, 'sale', -quantity, before, after, `Resgate de fidelidade (${String(config.reward_label ?? '1 lanche')})`, createdBy, stamp));
+        }
+        await batch(db, statements);
       }
-      await batch(db, statements);
       return json(await loyaltyProgress(db, config, employeeId));
     }
     if (path === '/api/products' && method === 'GET') return json(await all(db, 'SELECT * FROM products ORDER BY category,name'));

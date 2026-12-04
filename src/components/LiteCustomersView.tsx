@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { ChevronDown, Search, UserPlus } from 'lucide-react';
 import type { Employee, LoyaltyProgress, LoyaltySettings, Product, StoreSettings } from '../types';
 import { api } from '../api/client';
+import type { LoyaltyRedeemPayload } from '../api/client';
 import { loyaltyProgressFor, type LoyaltyProgressMap } from '../utils/loyalty';
 import { LoyaltyCardPanel } from './LoyaltyCardPanel';
 import { LoyaltyIndicator } from './LoyaltyIndicator';
@@ -44,7 +45,7 @@ export function LiteCustomersView({ customers, products, settings, loyaltySettin
     await onDataChanged();
   };
 
-  const redeem = async (customerId: number, payload: { product_id?: number | null; note: string }) => {
+  const redeem = async (customerId: number, payload: LoyaltyRedeemPayload) => {
     await api.redeemLoyaltyReward(customerId, payload);
     await onDataChanged();
   };

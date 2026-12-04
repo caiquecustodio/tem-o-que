@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Download, Gift, LoaderCircle } from 'lucide-react';
 import type { LoyaltyProgress, LoyaltySettings, PixKeyType, Product } from '../types';
-import { generateLoyaltyCardImage } from '../utils/loyaltyCardImage';
+import type { LoyaltyRedeemPayload } from '../api/client';
+import { defaultRewardCoverCents, generateLoyaltyCardImage } from '../utils/loyaltyCardImage';
+import { LoyaltyRedeemForm } from './LoyaltyRedeemForm';
 import { LoyaltyCreditForm, type LoyaltyAdjustPayload } from './LoyaltyCreditForm';
 
 interface LoyaltyCardPanelProps {
@@ -14,7 +16,7 @@ interface LoyaltyCardPanelProps {
   pixKeyType?: PixKeyType;
   products?: Product[];
   onAdjust?: (payload: LoyaltyAdjustPayload) => Promise<void>;
-  onRedeem?: (payload: { product_id?: number | null; note: string }) => Promise<void>;
+  onRedeem?: (payload: LoyaltyRedeemPayload) => Promise<void>;
 }
 
 export function LoyaltyCardPanel({ config, progress, customerName, storeName, logoDataUrl, pixKey, pixKeyType, products = [], onAdjust, onRedeem }: LoyaltyCardPanelProps) {
@@ -23,10 +25,6 @@ export function LoyaltyCardPanel({ config, progress, customerName, storeName, lo
   const [showCredit, setShowCredit] = useState(false);
   // Trocar de cliente fecha o formulário para o crédito não ir para a pessoa errada.
   useEffect(() => { setShowCredit(false); setShowRedeem(false); }, [customerName]);
-  const [productId, setProductId] = useState('');
-  const [note, setNote] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState('');
 
   useEffect(() => {
     let current = true;
@@ -42,22 +40,6 @@ export function LoyaltyCardPanel({ config, progress, customerName, storeName, lo
     link.href = image;
     link.download = `cartao-fidelidade-${customerName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'cliente'}.png`;
     link.click();
-  };
-
-  const confirmRedeem = async () => {
-    if (!onRedeem) return;
-    setSubmitting(true);
-    setError('');
-    try {
-      await onRedeem({ product_id: productId ? Number(productId) : null, note });
-      setProductId('');
-      setNote('');
-      setShowRedeem(false);
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setSubmitting(false);
-    }
   };
 
   return (
@@ -95,46 +77,15 @@ export function LoyaltyCardPanel({ config, progress, customerName, storeName, lo
             </p>
             <button
               type="button"
-              onClick={() => { setShowRedeem((open) => !open); setError(''); }}
-              disabled={progress.available <= 0 || submitting}
+              onClick={() => setShowRedeem((open) => !open)}
+              disabled={progress.available <= 0}
               className="min-h-9 rounded-lg border border-emerald-700 px-3 text-xs font-semibold text-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {showRedeem ? 'Cancelar' : 'Registrar entrega'}
             </button>
           </div>
           {showRedeem && (
-            <div className="space-y-2">
-              <label htmlFor="loyalty-redeem-product" className="block text-[11px] font-semibold text-emerald-950">
-                Produto entregue (opcional — ao escolher, baixa o estoque em 1)
-              </label>
-              <select
-                id="loyalty-redeem-product"
-                value={productId}
-                onChange={(e) => setProductId(e.target.value)}
-                className="min-h-10 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-800"
-              >
-                <option value="">Não informar produto</option>
-                {products.map((product) => <option key={product.id} value={product.id}>{product.name}</option>)}
-              </select>
-              <label htmlFor="loyalty-redeem-note" className="block text-[11px] font-semibold text-emerald-950">Observação (opcional)</label>
-              <input
-                id="loyalty-redeem-note"
-                maxLength={160}
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="Ex.: lanche entregue no balcão"
-                className="min-h-10 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-800"
-              />
-              {error && <p role="alert" className="text-[11px] text-red-700">{error}</p>}
-              <button
-                type="button"
-                onClick={confirmRedeem}
-                disabled={submitting}
-                className="min-h-10 rounded-lg bg-emerald-700 px-3 text-xs font-semibold text-white disabled:opacity-50"
-              >
-                {submitting ? 'Registrando…' : 'Confirmar entrega'}
-              </button>
-            </div>
+            <LoyaltyRedeemForm key={customerName} products={products} defaultCoverCents={defaultRewardCoverCents()} onSubmit={onRedeem} onDone={() => setShowRedeem(false)} />
           )}
         </div>
       )}

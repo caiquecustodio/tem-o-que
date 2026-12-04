@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { Employee, LoyaltyProgress, LoyaltySettings, Product, Sale, StoreSettings, StoreType } from '../types';
 import { api } from '../api/client';
+import type { LoyaltyRedeemPayload } from '../api/client';
 import { outbox } from '../api/outbox';
 import { CATEGORY_OPTIONS, formatBRL, formatDateTime, saleRef } from '../utils/format';
 import { ProductImage } from './ProductImage';
@@ -186,7 +187,7 @@ export function PosSalesView({ products, employees, sales, loyaltySettings, loya
     await onDataChanged();
   };
 
-  const handleRedeemLoyalty = async (payload: { product_id?: number | null; note: string }) => {
+  const handleRedeemLoyalty = async (payload: LoyaltyRedeemPayload) => {
     if (!selectedEmployee) return;
     const employeeId = selectedEmployee.id;
     await api.redeemLoyaltyReward(employeeId, payload);

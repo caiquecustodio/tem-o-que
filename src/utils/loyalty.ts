@@ -16,6 +16,15 @@ export function buildLoyaltyProgress(config: LoyaltySettings, amountCents: numbe
   };
 }
 
+export const MAX_REDEEM_QUANTITY = 99;
+
+/** Divide o valor do que foi entregue entre o brinde e o que o cliente paga. `coverCents` null = brinde cobre tudo. */
+export function splitRedemption(unitPriceCents: number, quantity: number, coverCents: number | null) {
+  const total = unitPriceCents * quantity;
+  const covered = coverCents === null ? total : Math.min(total, Math.max(0, coverCents));
+  return { total, covered, extra: total - covered };
+}
+
 /** Progresso depois de somar (compra) ou retirar (ajuste negativo) um valor. */
 export function addLoyaltyAmount(current: LoyaltyProgress, deltaCents: number): LoyaltyProgress {
   const total = Math.max(0, current.total_cents + deltaCents);

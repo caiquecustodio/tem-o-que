@@ -1,9 +1,14 @@
 import { getStoreSlugFromPath } from '../api/client';
 import type { LoyaltyProgress, LoyaltySettings, PixKeyType } from '../types';
 import { formatBRL } from './format';
-import { drawMinhocaLoyaltyCard } from './minhocaLoyaltyCard';
+import { drawMinhocaLoyaltyCard, REWARD_MAX_CENTS } from './minhocaLoyaltyCard';
 
 /** Lojas com arte própria; as demais usam o cartão genérico. */
+/** Teto do brinde, em centavos, para lojas cuja arte já o anuncia; null = sem teto fixo. */
+export function defaultRewardCoverCents(): number | null {
+  return getStoreSlugFromPath() === 'minhoca-lanches' ? REWARD_MAX_CENTS : null;
+}
+
 const BRANDED_CARDS: Record<string, typeof drawMinhocaLoyaltyCard> = {
   'minhoca-lanches': drawMinhocaLoyaltyCard,
 };

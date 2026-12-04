@@ -26,7 +26,7 @@ const ORANGE_LINE = '#f7941d';
 const CREAM = '#fcf0dc';
 const PANEL = '#fdf3e1';
 /** Regra da promoção da loja: teto do lanche entregue como brinde. */
-const REWARD_MAX_CENTS = 700;
+export const REWARD_MAX_CENTS = 700;
 const SEGMENT_COLORS = ['#ffc91f', '#ffc21b', '#ffb515', '#ff9f10', '#fb870b', '#f66d08', '#ee5506'];
 
 const ART = ['header', 'badge', 'heart', 'person', 'wallet', 'gift', 'icon-bag', 'icon-coins', 'icon-gift', 'icon-x', 'pix', 'footer'] as const;

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, CreditCard, Printer, QrCode, Search, UserPlus, X } from 'lucide-react';
 import type { Employee, EmployeeStatement, LoyaltyProgress, LoyaltySettings, Product, StoreSettings } from '../types';
 import { api } from '../api/client';
+import type { LoyaltyRedeemPayload } from '../api/client';
 import { outbox, useOutbox } from '../api/outbox';
 import type { OutboxOp } from '../api/outbox';
 import { formatBRL, formatDateTime, parseBRLToCents } from '../utils/format';
@@ -126,7 +127,7 @@ export function AccountsView({
     await onDataChanged();
   };
 
-  const handleRedeemLoyalty = async (payload: { product_id?: number | null; note: string }) => {
+  const handleRedeemLoyalty = async (payload: LoyaltyRedeemPayload) => {
     if (!selectedId) return;
     await api.redeemLoyaltyReward(selectedId, payload);
     setLoyaltyProgress(await api.getLoyaltyProgress(selectedId));
